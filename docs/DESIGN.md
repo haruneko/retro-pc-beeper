@@ -364,7 +364,7 @@ f' = kTimerClockHz / N
 ### 7.2 mock.html の作り
 
 - 配置と色は、mock.html 内の 1 つの JSON(`<script type="application/json" id="rpb-layout">`)に全部書く。中身は画面の大きさ、色の表、部品の並び(種類、位置と大きさ、対応するパラメータ ID、ラベル)。
-- 絵は Canvas 2D で、部品の種類ごとの描画関数(`drawPanel` `drawLabel` `drawKnob` `drawSwitch` `drawMenu` `drawValue`)が JSON を見て描く。
+- 絵は Canvas 2D で、部品の種類ごとの描画関数(`drawBody` `drawTitle` `drawLouver` `drawPanel` `drawKnob` `drawSlide` `drawMenu` `drawPush`)が JSON を見て描く。
 - C++ 側は同じ名前の描画関数を `plugin/gui/views.cpp` に持つ。Canvas 2D の命令と VSTGUI の `CDrawContext` の命令は 1 対 1 で写せる。
 
 ### 7.3 追従の手順
@@ -381,6 +381,7 @@ f' = kTimerClockHz / N
 
 - つまみ(縦ドラッグ、ホイール、ダブルクリックで初期値)、スイッチ(クリック)、選択(クリックで一覧)、値の表示。すべて `CControl` の派生で、`VST3Editor` の `createCustomView` で作る。
 - Interval Mode に応じて、使わない側(Time か Sync)を薄く描く。
+- 選択の一覧は OS か VSTGUI の標準メニューに任せる(mock.html の一覧は操作感を見るためのもの)。
 - 置くのは ID 100〜131 の 9 個。Pitch Bend と Sustain は置かない。音量つまみも置かない。
 - 【未確認】生成した uidesc が意図どおり読めるか。最初に手書きの最小の uidesc(部品 1 個)で確かめてから生成に移る(§9.3 段階 9)。
 

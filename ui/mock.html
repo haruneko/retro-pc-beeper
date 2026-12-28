@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Retro-PC-Beeper 画面の原本</title>
+<style>
+  body { margin: 0; padding: 32px 16px; background: #55585c; display: grid; justify-content: center; }
+  canvas { display: block; width: 600px; max-width: 100%; touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="view" aria-label="Retro-PC-Beeper の画面"></canvas>
+<!-- 位置・大きさ・色の原本。C++ 側の定数はここから gen_layout.py で作る(DESIGN §7.2)。 -->
+<script type="application/json" id="rpb-layout">
+{
+  "width": 600,
+  "height": 360,
+  "font": "Tahoma",
+  "colors": {
+    "body": "#d8d0c0",
+    "bodyLight": "#ebe5d9",
+    "bodyShade": "#a39b8c",
+    "panel": "#cbc3b4",
+    "lower": "#bcb8b0",
+    "groove": "#5a554d",
+    "print": "#3a4156",
+    "printSoft": "#666c7c",
+    "faded": "#a19a8d",
+    "knob": "#4a4d55",
+    "knobEdge": "#2f3239",
+    "knobOff": "#b8b1a3",
+    "knobOffEdge": "#aaa395",
+    "pointer": "#f2ede2",
+    "button": "#b89c70",
+    "buttonShade": "#8d7550",
+    "buttonLight": "#d3bb93",
+    "slot": "#26282e",
+    "slotText": "#e6dcc6",
+    "ledOff": "#5b3a35",
+    "ledOn": "#ff4a30"
+  },
+  "items": [
+    { "type": "title", "x": 24, "y": 46, "size": 26, "solid": "Retro-PC-", "striped": "Beeper" },
+    { "type": "louver", "x": 328, "y": 20, "w": 248, "lines": 6, "pitch": 6 },
+
+    { "type": "panel", "x": 24, "y": 72, "w": 288, "h": 168, "label": "INTERVAL" },
+    { "type": "panel", "x": 328, "y": 72, "w": 248, "h": 168, "label": "FADE / BEND" },
+    { "type": "panel", "x": 24, "y": 252, "w": 288, "h": 84, "label": "ORDER" },
+    { "type": "panel", "x": 328, "y": 252, "w": 248, "h": 84, "label": "REAL" },
+
+    { "type": "knob", "param": 101, "x": 44, "y": 106, "w": 92, "h": 92, "label": "Time" },
+    { "type": "slide", "param": 100, "x": 154, "y": 140, "w": 36, "h": 24 },
+    { "type": "menu", "param": 102, "x": 206, "y": 138, "w": 90, "h": 28, "label": "Sync" },
+    { "type": "knob", "param": 110, "x": 340, "y": 120, "w": 64, "h": 64, "label": "Fade In" },
+    { "type": "knob", "param": 111, "x": 420, "y": 120, "w": 64, "h": 64, "label": "Fade Out" },
+    { "type": "knob", "param": 120, "x": 500, "y": 120, "w": 64, "h": 64, "label": "Bend Range" },
+    { "type": "slide", "param": 103, "x": 134, "y": 284, "w": 52, "h": 26, "left": "Low First", "right": "Press Order" },
+    { "type": "push", "param": 130, "x": 384, "y": 274, "w": 56, "h": 24, "label": "Pitch" },
+    { "type": "push", "param": 131, "x": 484, "y": 274, "w": 56, "h": 24, "label": "Speaker" }
+  ]
+}
+</script>
+<script>
+'use strict';
+const L = JSON.parse(document.getElementById('rpb-layout').textContent), C = L.colors;
+// パラメータの範囲と初期値の原本は core/src/params.cpp。ここは見た目を動かすための写し。
+const SYNC = ['1/32', '1/32T', '1/64', '1/64T', '1/128', '1/128T', '1/256', '1/256T'];
+const DEFAULTS = { 100: 0, 101: Math.log(20) / Math.log(200), 102: 2, 103: 0, 110: 0, 111: 0, 120: 2 / 24, 130: 0, 131: 0 };
+const state = { ...DEFAULTS };
+const dimmed = id => (id === 101 && state[100] === 1) || (id === 102 && state[100] === 0);
+const norm = id => id === 120 ? Math.round(state[120] * 24) / 24 : state[id];
+const valueText = id => id === 101 ? Math.pow(200, state[101]).toFixed(1) + ' ms'
+  : id === 102 ? SYNC[state[102]] : id === 120 ? '\u00b1' + Math.round(state[120] * 24) + ' st'
+  : (state[id] * 200).toFixed(1) + ' ms';
+
+// 描画はここにある命令だけを使う。VSTGUI の CDrawContext にそのまま写せるもの(DESIGN §7.1)。
+const canvas = document.getElementById('view'), c = canvas.getContext('2d');
+let texts = [];
+const rect = (x, y, w, h, col) => { c.fillStyle = col; c.fillRect(x, y, w, h); };
+const line = (x1, y1, x2, y2, col, t) => { c.strokeStyle = col; c.lineWidth = t; c.lineCap = 'butt'; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); };
+const disc = (x, y, r, col) => { c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); };
+const setFont = (size, bold) => { c.font = `${bold ? 'bold ' : ''}${size}px ${L.font}, sans-serif`; };
+const text = (s, x, y, size, col, align = 'left', bold = false) => {
+  setFont(size, bold); c.fillStyle = col; c.textAlign = align; c.textBaseline = 'alphabetic'; c.fillText(s, x, y);
+  const w = c.measureText(s).width, l = align === 'center' ? x - w / 2 : align === 'right' ? x - w : x;
+  texts.push({ s, x: l, y: y - size * .78, w, h: size * .98 });
+  return w;
+};
+
+function drawBody() {
+  rect(0, 0, L.width, L.height, C.body);
+  rect(0, 244, L.width, L.height - 244, C.lower);
+  rect(0, 243, L.width, 1, C.bodyShade); rect(0, 244, L.width, 1, C.bodyLight);
+  rect(0, 0, L.width, 2, C.bodyLight); rect(0, L.height - 2, L.width, 2, C.bodyShade);
+}
+function drawTitle(i) {
+  const w = text(i.solid, i.x, i.y, i.size, C.print, 'left', true);
+  const w2 = text(i.striped, i.x + w, i.y, i.size, C.print, 'left', true);
+  // 後半の文字は、本体の色の横線を重ねて縞にする。
+  for (let y = i.y - i.size + 3; y < i.y + 7; y += 3) rect(i.x + w, y, w2 + 1, 1, C.body);
+}
+function drawLouver(i) {
+  for (let n = 0; n < i.lines; n++) {
+    rect(i.x, i.y + n * i.pitch, i.w, 2, C.groove);
+    rect(i.x, i.y + n * i.pitch + 2, i.w, 1, C.bodyLight);
+  }
+}
+function drawPanel(i) {
+  rect(i.x, i.y, i.w, i.h, C.panel);
+  rect(i.x, i.y, i.w, 1, C.bodyShade); rect(i.x, i.y, 1, i.h, C.bodyShade);
+  rect(i.x, i.y + i.h - 1, i.w, 1, C.bodyLight); rect(i.x + i.w - 1, i.y, 1, i.h, C.bodyLight);
+  text(i.label, i.x + 10, i.y + 18, 12, C.print, 'left', true);
+}
+function drawKnob(i) {
+  const x = i.x + i.w / 2, y = i.y + i.h / 2, r = i.w / 2 - 8, dim = dimmed(i.param), ink = dim ? C.faded : C.print;
+  const at = v => Math.PI * (.75 + 1.5 * v);
+  for (let n = 0; n <= 10; n++) {
+    const a = at(n / 10), dx = Math.cos(a), dy = Math.sin(a);
+    line(x + dx * (r + 3), y + dy * (r + 3), x + dx * (r + 8), y + dy * (r + 8), ink, 1);
+  }
+  disc(x, y, r, dim ? C.knobOffEdge : C.knobEdge);
+  disc(x, y, r - 4, dim ? C.knobOff : C.knob);
+  const a = at(norm(i.param)), dx = Math.cos(a), dy = Math.sin(a);
+  line(x + dx * r * .3, y + dy * r * .3, x + dx * (r - 1), y + dy * (r - 1), dim ? C.faded : C.pointer, 3);
+  text(i.label, x, i.y + i.h + 15, 12, ink, 'center');
+  text(valueText(i.param), x, i.y + i.h + 30, 12, ink, 'center', true);
+}
+function drawSlide(i) {
+  const half = i.w / 2, on = state[i.param] === 1, x = i.x + (on ? half : 0);
+  rect(i.x, i.y, i.w, i.h, C.slot);
+  rect(x + 2, i.y + 2, half - 4, i.h - 4, C.bodyLight);
+  for (let n = -1; n <= 1; n++) rect(x + half / 2 + n * 4, i.y + 6, 1, i.h - 12, C.bodyShade);
+  if (!i.left) return;
+  text(i.left, i.x - 12, i.y + 17, 12, on ? C.printSoft : C.print, 'right', !on);
+  text(i.right, i.x + i.w + 12, i.y + 17, 12, on ? C.print : C.printSoft, 'left', on);
+}
+function drawMenu(i) {
+  const dim = dimmed(i.param), ink = dim ? C.faded : C.slotText, x = i.x + i.w - 14, y = i.y + 14;
+  rect(i.x, i.y, i.w, i.h, dim ? C.knobOff : C.slot);
+  text(valueText(i.param), i.x + 10, i.y + 19, 14, ink, 'left', true);
+  line(x - 4, y - 2, x, y + 2, ink, 2); line(x + 4, y - 2, x, y + 2, ink, 2);
+  text(i.label, i.x + i.w / 2, 213, 12, dim ? C.faded : C.print, 'center');
+}
+function drawPush(i) {
+  const on = state[i.param] === 1, d = on ? 1 : 0;
+  rect(i.x - 2, i.y - 2, i.w + 4, i.h + 4, C.groove);
+  rect(i.x, i.y, i.w, i.h, on ? C.buttonShade : C.buttonLight);
+  rect(i.x + 1, i.y + 1 + d, i.w - 1 - d, i.h - 1 - d, on ? C.button : C.buttonShade);
+  rect(i.x + 1, i.y + 1 + d, i.w - 2, i.h - 3, C.button);
+  rect(i.x + i.w + 10, i.y + 8, 14, 8, C.slot);
+  rect(i.x + i.w + 11, i.y + 9, 12, 6, on ? C.ledOn : C.ledOff);
+  text(i.label, i.x + i.w / 2, i.y + i.h + 20, 12, C.print, 'center');
+}
+const DRAW = { title: drawTitle, louver: drawLouver, panel: drawPanel, knob: drawKnob, slide: drawSlide, menu: drawMenu, push: drawPush };
+const ROW = 20;
+let menu = null;
+function draw() {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = L.width * dpr; canvas.height = L.height * dpr;
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  texts = [];
+  drawBody();
+  for (const i of L.items) DRAW[i.type](i);
+  if (!menu) return;
+  rect(menu.x - 1, menu.y - 1, menu.w + 2, ROW * SYNC.length + 2, C.print);
+  SYNC.forEach((s, n) => {
+    rect(menu.x, menu.y + n * ROW, menu.w, ROW, n === menu.hover ? C.print : C.bodyLight);
+    text(s, menu.x + 10, menu.y + n * ROW + 15, 13, n === menu.hover ? C.bodyLight : C.print, 'left', n === state[102]);
+  });
+}
+
+const parts = L.items.filter(i => i.param);
+const pos = e => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.x) * L.width / r.width, y: (e.clientY - r.y) * L.height / r.height }; };
+const hit = q => parts.find(p => q.x >= p.x && q.x < p.x + p.w && q.y >= p.y && q.y < p.y + p.h);
+const set = (id, v) => { state[id] = Math.min(1, Math.max(0, v)); draw(); };
+let drag = null;
+const menuRow = q => q.x >= menu.x && q.x < menu.x + menu.w && q.y >= menu.y && q.y < menu.y + ROW * SYNC.length ? Math.floor((q.y - menu.y) / ROW) : -1;
+canvas.addEventListener('pointerdown', e => {
+  const q = pos(e), p = hit(q);
+  if (menu) { const n = menuRow(q); if (n >= 0) state[102] = n; menu = null; draw(); return; }
+  if (!p) return;
+  if (p.type === 'menu') { menu = { x: p.x, y: p.y + p.h + 2, w: p.w, hover: state[102] }; draw(); }
+  else if (p.type === 'knob') { drag = { id: p.param, y: q.y }; canvas.setPointerCapture(e.pointerId); }
+  else set(p.param, 1 - state[p.param]);
+});
+canvas.addEventListener('pointermove', e => {
+  const q = pos(e);
+  if (menu) { menu.hover = menuRow(q); draw(); return; }
+  if (drag) { const y = q.y; set(drag.id, state[drag.id] + (drag.y - y) / (e.shiftKey ? 2000 : 200)); drag.y = y; return; }
+  const p = hit(q);
+  canvas.style.cursor = !p ? 'default' : p.type === 'knob' ? 'ns-resize' : 'pointer';
+});
+for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, () => { drag = null; });
+canvas.addEventListener('dblclick', e => { const p = hit(pos(e)); if (p && p.type === 'knob') set(p.param, DEFAULTS[p.param]); });
+canvas.addEventListener('wheel', e => {
+  const p = hit(pos(e));
+  if (menu || !p || p.type !== 'knob') return;
+  e.preventDefault();
+  set(p.param, norm(p.param) - Math.sign(e.deltaY || e.deltaX) * (p.param === 120 ? 1 / 24 : e.shiftKey ? .002 : .02));
+}, { passive: false });
+window.addEventListener('resize', draw);
+window.RPB = { layout: L, texts: () => texts, set(v) { Object.assign(state, DEFAULTS, v); draw(); } };
+draw();
+</script>
+</body>
+</html>
