@@ -16,6 +16,7 @@
 {
   "width": 600,
   "height": 360,
+  "lowerY": 244,
   "font": "Tahoma",
   "colors": {
     "body": "#d8d0c0",
@@ -51,7 +52,7 @@
 
     { "type": "knob", "param": 101, "x": 44, "y": 106, "w": 92, "h": 92, "label": "Time" },
     { "type": "slide", "param": 100, "x": 154, "y": 140, "w": 36, "h": 24 },
-    { "type": "menu", "param": 102, "x": 206, "y": 138, "w": 90, "h": 28, "label": "Sync" },
+    { "type": "menu", "param": 102, "x": 206, "y": 138, "w": 90, "h": 28, "label": "Sync", "labelY": 213 },
     { "type": "knob", "param": 110, "x": 340, "y": 120, "w": 64, "h": 64, "label": "Fade In" },
     { "type": "knob", "param": 111, "x": 420, "y": 120, "w": 64, "h": 64, "label": "Fade Out" },
     { "type": "knob", "param": 120, "x": 500, "y": 120, "w": 64, "h": 64, "label": "Bend Range" },
@@ -90,8 +91,8 @@ const text = (s, x, y, size, col, align = 'left', bold = false) => {
 
 function drawBody() {
   rect(0, 0, L.width, L.height, C.body);
-  rect(0, 244, L.width, L.height - 244, C.lower);
-  rect(0, 243, L.width, 1, C.bodyShade); rect(0, 244, L.width, 1, C.bodyLight);
+  rect(0, L.lowerY, L.width, L.height - L.lowerY, C.lower);
+  rect(0, L.lowerY - 1, L.width, 1, C.bodyShade); rect(0, L.lowerY, L.width, 1, C.bodyLight);
   rect(0, 0, L.width, 2, C.bodyLight); rect(0, L.height - 2, L.width, 2, C.bodyShade);
 }
 function drawTitle(i) {
@@ -140,7 +141,7 @@ function drawMenu(i) {
   rect(i.x, i.y, i.w, i.h, dim ? C.knobOff : C.slot);
   text(valueText(i.param), i.x + 10, i.y + 19, 14, ink, 'left', true);
   line(x - 4, y - 2, x, y + 2, ink, 2); line(x + 4, y - 2, x, y + 2, ink, 2);
-  text(i.label, i.x + i.w / 2, 213, 12, dim ? C.faded : C.print, 'center');
+  text(i.label, i.x + i.w / 2, i.labelY, 12, dim ? C.faded : C.print, 'center');
 }
 function drawPush(i) {
   const on = state[i.param] === 1, d = on ? 1 : 0;

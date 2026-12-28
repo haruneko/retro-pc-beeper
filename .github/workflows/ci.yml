@@ -11,6 +11,7 @@ jobs:
       - run: cmake --build build --parallel
       - run: ctest --test-dir build --output-on-failure --no-tests=error
       - run: bash packaging/test_packaging.sh
+      - run: python3 ui/test_gen_layout.py
       - name: 画面の生成物に差分が無いことを確かめる
         if: hashFiles('ui/gen_layout.py') != ''
         run: |

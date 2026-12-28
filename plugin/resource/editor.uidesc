@@ -1,0 +1,107 @@
+{
+  "vstgui-ui-description": {
+    "version": "1",
+    "control-tags": {
+      "param.101": "101",
+      "param.100": "100",
+      "param.102": "102",
+      "param.110": "110",
+      "param.111": "111",
+      "param.120": "120",
+      "param.103": "103",
+      "param.130": "130",
+      "param.131": "131"
+    },
+    "templates": {
+      "view": {
+        "attributes": {
+          "class": "CViewContainer",
+          "origin": "0, 0",
+          "size": "600, 360",
+          "transparent": "true"
+        },
+        "children": {
+          "background": {
+            "attributes": {
+              "custom-view-name": "background",
+              "origin": "0, 0",
+              "size": "600, 360"
+            }
+          },
+          "knob.101": {
+            "attributes": {
+              "custom-view-name": "knob",
+              "control-tag": "param.101",
+              "origin": "36, 106",
+              "size": "108, 126"
+            }
+          },
+          "slide.100": {
+            "attributes": {
+              "custom-view-name": "slide",
+              "control-tag": "param.100",
+              "origin": "154, 140",
+              "size": "36, 24"
+            }
+          },
+          "menu.102": {
+            "attributes": {
+              "custom-view-name": "menu",
+              "control-tag": "param.102",
+              "origin": "206, 138",
+              "size": "90, 79"
+            }
+          },
+          "knob.110": {
+            "attributes": {
+              "custom-view-name": "knob",
+              "control-tag": "param.110",
+              "origin": "332, 120",
+              "size": "80, 98"
+            }
+          },
+          "knob.111": {
+            "attributes": {
+              "custom-view-name": "knob",
+              "control-tag": "param.111",
+              "origin": "412, 120",
+              "size": "80, 98"
+            }
+          },
+          "knob.120": {
+            "attributes": {
+              "custom-view-name": "knob",
+              "control-tag": "param.120",
+              "origin": "492, 120",
+              "size": "80, 98"
+            }
+          },
+          "slide.103": {
+            "attributes": {
+              "custom-view-name": "slide",
+              "control-tag": "param.103",
+              "origin": "34, 284",
+              "size": "252, 26"
+            }
+          },
+          "push.130": {
+            "attributes": {
+              "custom-view-name": "push",
+              "control-tag": "param.130",
+              "origin": "382, 272",
+              "size": "84, 50"
+            }
+          },
+          "push.131": {
+            "attributes": {
+              "custom-view-name": "push",
+              "control-tag": "param.131",
+              "origin": "482, 272",
+              "size": "84, 50"
+            }
+          }
+        }
+      }
+    }
+  }
+}

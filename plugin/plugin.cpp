@@ -3,8 +3,10 @@
 #include <cmath>
 
 #include <cstddef>
+#include <cstring>
 #include <string>
 
+#include "gui/editor.h"
 #include "pluginterfaces/base/ustring.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "process_block.h"
@@ -120,6 +122,10 @@ tresult PLUGIN_API Plugin::getState(IBStream* state) {
         values[i] = normalizedToPlain(p.id, getParamNormalized(static_cast<ParamID>(p.id)));
     }
     return writeState(state, values) ? kResultOk : kResultFalse;
+}
+
+IPlugView* PLUGIN_API Plugin::createView(FIDString name) {
+    return name && std::strcmp(name, ViewType::kEditor) == 0 ? gui::createEditor(*this) : nullptr;
 }
 
 tresult PLUGIN_API Plugin::getMidiControllerAssignment(int32 busIndex, int16 /*channel*/,
