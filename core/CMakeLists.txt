@@ -1,8 +1,12 @@
-add_library(rpb_core STATIC src/beeper.cpp)
-target_include_directories(rpb_core PUBLIC include)
+file(GLOB RPB_CORE_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.h include/rpb/*.h)
+file(GLOB RPB_CORE_TESTS CONFIGURE_DEPENDS tests/*.cpp tests/*.h)
 
-add_executable(rpb_core_tests tests/main.cpp tests/test_beeper.cpp)
+add_library(rpb_core STATIC ${RPB_CORE_SOURCES})
+target_include_directories(rpb_core PUBLIC include PRIVATE src)
+
+add_executable(rpb_core_tests ${RPB_CORE_TESTS})
 target_link_libraries(rpb_core_tests PRIVATE rpb_core)
+target_include_directories(rpb_core_tests PRIVATE src)
 target_include_directories(rpb_core_tests SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/third_party/doctest)
 add_test(NAME rpb_core_tests COMMAND rpb_core_tests)
 
