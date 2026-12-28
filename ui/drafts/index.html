@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Retro-PC-Beeper 画面のデザイン例</title>
+<style>
+body { margin: 0; padding: 40px 24px 64px; background: #b7bbbd; color: #1c1f21;
+  font: 15px/1.7 "Yu Gothic UI", "Meiryo", sans-serif; }
+main { max-width: 1000px; margin: 0 auto; }
+h1 { font-size: 24px; line-height: 1.4; margin: 0 0 8px; }
+h2 { font-size: 19px; line-height: 1.4; margin: 0 0 8px; }
+p { margin: 0 0 12px; max-width: 44em; }
+section { display: grid; grid-template-columns: minmax(0, 640px) minmax(0, 1fr); gap: 28px; margin-top: 44px; }
+section > * { min-width: 0; }
+canvas { display: block; max-width: 100%; touch-action: none; user-select: none; }
+.spec { font-size: 13px; color: #3b4144; }
+button { font: inherit; padding: 5px 14px; border: 1px solid #1c1f21; border-radius: 0; background: #e4e7e8; color: inherit; cursor: pointer; }
+button:focus-visible { outline: 3px solid #1c1f21; outline-offset: 2px; }
+@media (max-width: 920px) { section { grid-template-columns: minmax(0, 1fr); gap: 14px; } }
+@media (max-width: 480px) { body { padding: 24px 12px 40px; } }
+</style>
+</head>
+<body>
+<main>
+<h1>Retro-PC-Beeper 画面のデザイン例</h1>
+<p>3 案とも部品は同じ 9 個で、設定はつながっています。1 つを触ると残りも同じ値になります。音は出ません。</p>
+<p>つまみは縦にドラッグ、またはホイール。Shift を押すと細かく動き、ダブルクリックで初期値に戻ります。Time と Sync を切り替えると、使わない側が薄くなります。</p>
+<button type="button" id="reset">すべて初期値に戻す</button>
+<section>
+  <div><canvas aria-label="案 A 文字画面。マウスで操作するデザイン例"></canvas></div>
+  <div><h2>案 A 文字画面</h2>
+  <p>電源を入れてすぐの、文字だけの設定画面。1 行に 1 項目なので、上から読めば今の設定がすべて分かります。</p>
+  <p class="spec">640 × 400(半角 80 字 × 25 行)<br>MS ゴシック</p></div>
+</section>
+<section>
+  <div><canvas aria-label="案 B 筐体とスイッチ。マウスで操作するデザイン例"></canvas></div>
+  <div><h2>案 B 筐体とスイッチ</h2>
+  <p>ベージュの本体の前面に、手で回すつまみと倒すスイッチを付けたもの。Time と Sync は、スイッチを倒した側が効きます。</p>
+  <p class="spec">600 × 360<br>Tahoma</p></div>
+</section>
+<section>
+  <div><canvas aria-label="案 C 階段の線。マウスで操作するデザイン例"></canvas></div>
+  <div><h2>案 C 階段の線</h2>
+  <p>1 本の音が和音の間を渡り歩く様子を線で見せる、今の道具。長さ、順番、フェードを変えると線の形が変わります。</p>
+  <p class="spec">640 × 384<br>Bahnschrift<br>線は決まった和音の見本です。弾いている音は映しません。Sync の長さは 120 BPM で描いています。</p></div>
+</section>
+</main>
+<script>
+'use strict';
+const SYNC = [['1/32', 1/8], ['1/32T', 1/12], ['1/64', 1/16], ['1/64T', 1/24],
+              ['1/128', 1/32], ['1/128T', 1/48], ['1/256', 1/64], ['1/256T', 1/96]];
+// 101 110 111 120 は正規化値、ほかは選択肢の番号。
+const DEFAULTS = { 100: 0, 101: Math.log(20) / Math.log(200), 102: 2, 103: 0, 110: 0, 111: 0, 120: 2 / 24, 130: 0, 131: 0 };
+const NAMES = { 100: 'Interval Mode', 101: 'Interval Time', 102: 'Interval Sync', 103: 'Order',
+                110: 'Fade In', 111: 'Fade Out', 120: 'Bend Range', 130: 'Real Pitch', 131: 'Real Speaker' };
+const OPTIONS = { 100: ['Time', 'Sync'], 103: ['Low First', 'Press Order'], 130: ['Off', 'On'], 131: ['Off', 'On'] };
+const RANGES = { 100: 'Time / Sync', 101: '1.0 - 200.0 ms', 102: '1/32 - 1/256T', 103: 'Low First / Press Order',
+                 110: '0.0 - 200.0 ms', 111: '0.0 - 200.0 ms', 120: '0 - 24 st', 130: 'Off / On', 131: 'Off / On' };
+const state = { ...DEFAULTS };
+const kindOf = id => OPTIONS[id] ? 'switch' : id === 102 ? 'menu' : 'knob';
+const bend = () => Math.round(state[120] * 24);
+const norm = id => id === 120 ? bend() / 24 : state[id];
+const timeMs = () => Math.pow(200, state[101]);
+const fadeMs = id => state[id] * 200;
+const dimmed = id => (id === 101 && state[100] === 1) || (id === 102 && state[100] === 0);
+function valueText(id) {
+  if (id === 101) return timeMs().toFixed(1) + ' ms';
+  if (id === 102) return SYNC[state[102]][0];
+  if (id === 110 || id === 111) return fadeMs(id).toFixed(1) + ' ms';
+  if (id === 120) return '\u00b1' + bend() + ' st';
+  return OPTIONS[id][state[id]];
+}
+
+// 描画はこの 6 つだけを通す。VSTGUI に無い表現が紛れ込まないようにするため。
+class Pen {
+  constructor(ctx, font) { this.c = ctx; this.font = font; this.texts = []; }
+  rect(x, y, w, h, col) { this.c.fillStyle = col; this.c.fillRect(x, y, w, h); }
+  frame(x, y, w, h, col, t = 1) {
+    this.rect(x, y, w, t, col); this.rect(x, y + h - t, w, t, col);
+    this.rect(x, y, t, h, col); this.rect(x + w - t, y, t, h, col);
+  }
+  line(x1, y1, x2, y2, col, t = 1) {
+    const c = this.c; c.strokeStyle = col; c.lineWidth = t; c.lineCap = 'butt';
+    c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
+  }
+  disc(x, y, r, col) { const c = this.c; c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); }
+  arc(x, y, r, a, b, col, t = 1) {
+    if (b <= a) return;
+    const c = this.c; c.strokeStyle = col; c.lineWidth = t; c.lineCap = 'butt';
+    c.beginPath(); c.arc(x, y, r, a, b); c.stroke();
+  }
+  text(s, x, y, size, col, align = 'left', bold = false) {
+    const c = this.c; c.font = `${bold ? 'bold ' : ''}${size}px ${this.font}`; c.fillStyle = col;
+    c.textAlign = align; c.textBaseline = 'alphabetic'; c.fillText(s, x, y);
+    const w = c.measureText(s).width;
+    this.texts.push({ s, x: align === 'center' ? x - w / 2 : align === 'right' ? x - w : x, y: y - size * .78, w, h: size * .98 });
+  }
+  chevron(x, y, col, t = 1.5) { this.line(x - 4, y - 2, x, y + 2, col, t); this.line(x + 4, y - 2, x, y + 2, col, t); }
+}
+const A0 = Math.PI * .75, SWEEP = Math.PI * 1.5;
+
+/* ---- 案 A 文字画面 ---- */
+const A = {
+  w: 640, h: 400, font: '"MS Gothic", "MS ゴシック", monospace',
+  menu: { bg: '#000000', fg: '#ffffff', line: '#00ffff', hiBg: '#00ffff', hiFg: '#000000', row: 16, size: 16 },
+  last: 101,
+  parts: [100, 101, 102, 103, 110, 111, 120, 130, 131].map((id, i) => {
+    const w = { 100: 96, 102: 88, 103: 184, 120: 192, 130: 64, 131: 64 }[id] || 256;
+    return { id, x: 240, y: 68 + i * 32, w, h: 24 };
+  }),
+  draw(g) {
+    const W = '#ffffff', CY = '#00ffff', YE = '#ffff00', DIM = '#6c6c6c', OFF = '#0000b0';
+    g.rect(0, 0, 640, 400, '#000000');
+    g.text('Retro-PC-Beeper', 16, 44, 32, W);
+    g.rect(16, 56, 608, 2, CY);
+    const heads = { 100: 'INTERVAL', 110: 'FADE', 120: 'BEND', 130: 'REAL' };
+    for (const p of this.parts) {
+      const id = p.id, base = p.y + 18, dim = dimmed(id);
+      if (heads[id]) g.text(heads[id], 16, base, 16, CY);
+      if (this.last === id) g.rect(104, p.y + 4, 120, 16, dim ? DIM : CY);
+      g.text(NAMES[id], 112, base, 16, this.last === id ? '#000000' : dim ? DIM : W);
+      const kind = kindOf(id);
+      if (kind === 'knob') {
+        const n = id === 120 ? 24 : 32, v = norm(id) * n;
+        for (let i = 0; i < n; i++) g.rect(240 + i * 8, p.y + 6, 7, 12, dim ? '#262626' : OFF);
+        for (let i = 0; i < n; i++) {
+          const f = Math.min(1, Math.max(0, v - i));
+          if (f > 0) g.rect(240 + i * 8, p.y + 6, 7 * f, 12, dim ? DIM : CY);
+        }
+        g.text(valueText(id), 624, base, 16, dim ? DIM : W, 'right');
+      } else if (kind === 'menu') {
+        g.frame(240, p.y, p.w, 24, dim ? DIM : W);
+        g.text(valueText(id), 248, base, 16, dim ? DIM : W);
+        g.chevron(316, p.y + 12, dim ? DIM : W, 2);
+      } else {
+        let x = 240;
+        OPTIONS[id].forEach((s, i) => {
+          const w = s.length * 8 + 16, on = state[id] === i;
+          if (on) g.rect(x, p.y + 4, w, 16, s === 'On' ? YE : W);
+          g.text(s, x + 8, base, 16, on ? '#000000' : '#a8a8a8');
+          x += w;
+        });
+      }
+    }
+    g.rect(0, 372, 640, 28, OFF);
+    g.text(NAMES[this.last], 16, 391, 16, W);
+    g.text(RANGES[this.last], 144, 391, 16, W);
+    g.text('Double-click: default', 624, 391, 16, W, 'right');
+  }
+};
+
+/* ---- 案 B 筐体とスイッチ ---- */
+const B = {
+  w: 600, h: 360, font: 'Tahoma, sans-serif',
+  menu: { bg: '#2e2c27', fg: '#f3ecd8', line: '#17160f', hiBg: '#f0a52a', hiFg: '#1d1b16', row: 20, size: 13 },
+  parts: [
+    { id: 101, x: 44, y: 106, w: 92, h: 92 }, { id: 100, x: 154, y: 140, w: 36, h: 24 }, { id: 102, x: 206, y: 138, w: 90, h: 28 },
+    { id: 110, x: 340, y: 120, w: 64, h: 64 }, { id: 111, x: 420, y: 120, w: 64, h: 64 }, { id: 120, x: 500, y: 120, w: 64, h: 64 },
+    { id: 103, x: 134, y: 284, w: 52, h: 26 }, { id: 130, x: 384, y: 266, w: 60, h: 38 }, { id: 131, x: 484, y: 266, w: 60, h: 38 }
+  ],
+  draw(g) {
+    const BODY = '#d5ccb2', PANEL = '#c6bca0', EDGE = '#8f866c', HI = '#ece5d0', INK = '#2e2c27', FADED = '#a0967b';
+    const part = id => this.parts.find(p => p.id === id);
+    g.rect(0, 0, 600, 360, BODY);
+    g.rect(0, 0, 600, 2, HI); g.rect(0, 358, 600, 2, EDGE);
+    g.rect(24, 20, 214, 34, INK);
+    g.text('Retro-PC-Beeper', 131, 43, 18, HI, 'center', true);
+    for (let i = 0; i < 6; i++) { g.rect(328, 20 + i * 6, 248, 3, INK); g.rect(328, 23 + i * 6, 248, 1, HI); }
+    const panel = (x, y, w, h, s) => {
+      g.rect(x, y, w, h, PANEL); g.rect(x, y, w, 1, EDGE); g.rect(x, y, 1, h, EDGE);
+      g.rect(x, y + h - 1, w, 1, HI); g.rect(x + w - 1, y, 1, h, HI);
+      g.text(s, x + 10, y + 18, 12, INK, 'left', true);
+    };
+    panel(24, 72, 288, 168, 'INTERVAL'); panel(328, 72, 248, 168, 'FADE / BEND');
+    panel(24, 252, 288, 84, 'ORDER'); panel(328, 252, 248, 84, 'REAL');
+
+    const knob = (id, r, label) => {
+      const p = part(id), x = p.x + p.w / 2, y = p.y + p.h / 2, dim = dimmed(id), ink = dim ? FADED : INK;
+      for (let i = 0; i <= 10; i++) {
+        const a = A0 + SWEEP * i / 10, c = Math.cos(a), s = Math.sin(a);
+        g.line(x + c * (r + 3), y + s * (r + 3), x + c * (r + 8), y + s * (r + 8), ink, 1);
+      }
+      g.disc(x, y, r, dim ? '#b0a68b' : INK);
+      g.disc(x, y, r - 5, dim ? '#bab097' : '#4b483f');
+      const a = A0 + SWEEP * norm(id), c = Math.cos(a), s = Math.sin(a);
+      g.line(x + c * r * .3, y + s * r * .3, x + c * (r - 1), y + s * (r - 1), dim ? '#8b8268' : '#f3ecd8', 3);
+      g.text(label, x, p.y + p.h + 15, 12, ink, 'center');
+      g.text(valueText(id), x, p.y + p.h + 30, 12, ink, 'center', true);
+    };
+    knob(101, 38, 'Time'); knob(110, 24, 'Fade In'); knob(111, 24, 'Fade Out'); knob(120, 24, 'Bend Range');
+
+    const slide = id => {
+      const p = part(id), half = p.w / 2, x = p.x + (state[id] ? half : 0);
+      g.rect(p.x, p.y, p.w, p.h, INK);
+      g.rect(x + 2, p.y + 2, half - 4, p.h - 4, HI);
+      for (let i = -1; i <= 1; i++) g.rect(x + half / 2 + i * 4, p.y + 6, 1, p.h - 12, EDGE);
+    };
+    slide(100);
+    const m = part(102), sd = dimmed(102);
+    g.rect(m.x, m.y, m.w, m.h, sd ? '#b0a68b' : INK);
+    g.text(valueText(102), m.x + 10, m.y + 19, 14, sd ? '#81785f' : '#f0a52a', 'left', true);
+    g.chevron(m.x + m.w - 14, m.y + 14, sd ? '#81785f' : '#f0a52a', 2);
+    g.text('Sync', m.x + m.w / 2, 213, 12, sd ? FADED : INK, 'center');
+
+    slide(103);
+    const low = state[103] === 0;
+    g.text('Low First', 122, 301, 12, low ? INK : '#5f573f', 'right', low);
+    g.text('Press Order', 198, 301, 12, low ? '#5f573f' : INK, 'left', !low);
+
+    for (const id of [130, 131]) {
+      const p = part(id), on = state[id] === 1, cx = p.x + p.w / 2, cy = p.y + p.h / 2;
+      g.rect(p.x, p.y, p.w, p.h, INK);
+      g.rect(p.x + 3, p.y + 3, 27, p.h - 6, on ? '#3d3a33' : '#5d594e');
+      g.rect(p.x + 30, p.y + 3, 27, p.h - 6, on ? '#5d594e' : '#3d3a33');
+      // 押し込んだ側の縁を明るくして、傾きを単色だけで見せる。
+      g.rect(on ? p.x + 55 : p.x + 3, p.y + 3, 2, p.h - 6, HI);
+      g.arc(p.x + 16.5, cy, 5, 0, Math.PI * 2, on ? '#8f866c' : HI, 1.5);
+      g.rect(p.x + 43, cy - 6, 2, 12, on ? HI : '#8f866c');
+      g.disc(p.x + p.w + 14, cy, 5, INK);
+      g.disc(p.x + p.w + 14, cy, 3.5, on ? '#ff4b2b' : '#6b3a30');
+      g.text(NAMES[id], cx, 322, 12, INK, 'center');
+    }
+  }
+};
+
+/* ---- 案 C 階段の線 ---- */
+const CHORD = [['C5', 72], ['G4', 67], ['E4', 64], ['C4', 60]];
+const PRESSED = [64, 72, 60, 67];   // 押した順の見本。低い順と形がはっきり違う並びにする。
+const C = {
+  w: 640, h: 384, font: 'Bahnschrift, "Segoe UI", sans-serif',
+  menu: { bg: '#ffffff', fg: '#17201f', line: '#17201f', hiBg: '#2540e8', hiFg: '#ffffff', row: 22, size: 14 },
+  parts: [
+    { id: 100, x: 20, y: 232, w: 200, h: 26 }, { id: 101, x: 36, y: 278, w: 68, h: 68 }, { id: 102, x: 128, y: 298, w: 92, h: 28 },
+    { id: 103, x: 250, y: 232, w: 222, h: 26 }, { id: 110, x: 256, y: 282, w: 60, h: 60 }, { id: 111, x: 331, y: 282, w: 60, h: 60 },
+    { id: 120, x: 406, y: 282, w: 60, h: 60 }, { id: 130, x: 502, y: 232, w: 118, h: 26 }, { id: 131, x: 502, y: 298, w: 118, h: 28 }
+  ],
+  draw(g) {
+    const INK = '#17201f', SUB = '#58625f', FAINT = '#c3cac7', DIM = '#a5adaa', BLUE = '#2540e8', BG = '#e9ecea';
+    const part = id => this.parts.find(p => p.id === id);
+    g.rect(0, 0, 640, 384, BG);
+    g.text('Retro-PC-Beeper', 20, 32, 20, INK, 'left', true);
+    this.stairs(g, 52, 568, INK, SUB, FAINT, BLUE);
+
+    const label = (s, x) => g.text(s, x, 224, 12, SUB);
+    label('Interval Mode', 20); label('Order', 250); label('Real Pitch', 502);
+    g.text('Real Speaker', 502, 290, 12, SUB);
+    for (const id of [100, 103, 130, 131]) {
+      const p = part(id), h = p.w / 2;
+      g.frame(p.x, p.y, p.w, p.h, INK);
+      OPTIONS[id].forEach((s, i) => {
+        const on = state[id] === i;
+        if (on) g.rect(p.x + i * h, p.y, h, p.h, s === 'On' ? BLUE : INK);
+        g.text(s, p.x + (i + .5) * h, p.y + p.h / 2 + 5, 14, on ? '#ffffff' : SUB, 'center');
+      });
+    }
+    for (const id of [101, 110, 111, 120]) {
+      const p = part(id), x = p.x + p.w / 2, y = p.y + p.h / 2, r = p.w / 2 - 4, dim = dimmed(id);
+      const a = A0 + SWEEP * norm(id);
+      g.arc(x, y, r, A0, A0 + SWEEP, dim ? '#d4d9d7' : FAINT, 6);
+      g.arc(x, y, r, A0, a, dim ? DIM : BLUE, 6);
+      g.line(x + Math.cos(a) * (r - 9), y + Math.sin(a) * (r - 9), x + Math.cos(a) * (r + 4), y + Math.sin(a) * (r + 4), dim ? DIM : INK, 3);
+      const [num, unit] = valueText(id).split(' ');
+      g.text(num, x, y + 5, 15, dim ? DIM : INK, 'center');
+      g.text(unit, x, y + 18, 11, dim ? DIM : SUB, 'center');
+      g.text(id === 101 ? 'Time' : NAMES[id], x, 362, 12, dim ? DIM : SUB, 'center');
+    }
+    const m = part(102), sd = dimmed(102);
+    g.frame(m.x, m.y, m.w, m.h, sd ? DIM : INK);
+    g.text(valueText(102), m.x + 10, m.y + 19, 15, sd ? DIM : INK);
+    g.chevron(m.x + m.w - 14, m.y + 14, sd ? DIM : INK, 1.5);
+    g.text('Sync', m.x + m.w / 2, 362, 12, sd ? DIM : SUB, 'center');
+  },
+  stairs(g, x0, w, INK, SUB, FAINT, BLUE) {
+    const yOf = n => 178 - (n - 60) * 10;
+    for (const [s, n] of CHORD) {
+      g.rect(x0, yOf(n), w, 1, FAINT);
+      g.text(s, x0 - 12, yOf(n) + 4, 12, SUB, 'right');
+    }
+    // 全長 284 ms を固定で見せ、終わりのフェードが必ず右端に収まる位置で離す。
+    const total = 284, k = w / total, off = total - fadeMs(111);
+    const step = state[100] ? 500 * SYNC[state[102]][1] : timeMs();
+    const order = state[103] ? PRESSED : [60, 64, 67, 72];
+    const inMs = fadeMs(110), outMs = fadeMs(111);
+    const rise = t => inMs > 0 ? Math.min(1, t / inMs) : 1, gOff = rise(off);
+    const gain = t => t < off ? rise(t) : Math.max(0, gOff - (t - off) / outMs);
+    const lastIdx = Math.max(0, Math.ceil(off / step - 1e-9) - 1);
+    let prev = null;
+    for (let i = 0; i <= lastIdx; i++) {
+      const y = yOf(order[i % 4]), t0 = i * step, t1 = i === lastIdx ? total : (i + 1) * step;
+      if (prev !== null) g.rect(x0 + t0 * k - .5, Math.min(prev, y), 1, Math.abs(prev - y), step < 4 ? '#9aa6f0' : BLUE);
+      for (let t = t0; t < t1 - 1e-9;) {
+        // 音量が一定の区間は 1 枚で描く。刻むと継ぎ目が見えるため。
+        const flat = t >= inMs && t < off, e = Math.min(t1, flat ? off : t + 2), h = 6 * gain((t + e) / 2);
+        if (h > 0) g.rect(x0 + t * k, y - h / 2, (e - t) * k + (flat ? 0 : .5), h, BLUE);
+        t = e;
+      }
+      prev = y;
+    }
+    g.text(`${step.toFixed(1)} ms` + (state[100] ? ' at 120 BPM' : ''), 620, 32, 14, INK, 'right');
+  }
+};
+
+/* ---- 共通の操作 ---- */
+const drafts = [A, B, C];
+function drawAll() {
+  const dpr = window.devicePixelRatio || 1;
+  for (const d of drafts) {
+    const k = dpr * Math.min(1, (d.canvas.parentElement.clientWidth || d.w) / d.w);
+    const pw = Math.round(d.w * k), ph = Math.round(d.h * k);
+    if (d.canvas.width !== pw || d.canvas.height !== ph) { d.canvas.width = pw; d.canvas.height = ph; }
+    d.canvas.style.width = d.w + 'px'; d.canvas.style.aspectRatio = d.w + ' / ' + d.h;
+    d.ctx.setTransform(pw / d.w, 0, 0, ph / d.h, 0, 0);
+    const g = new Pen(d.ctx, d.font);
+    d.draw(g);
+    d.texts = g.texts;
+    if (d.menuBox) {
+      const b = d.menuBox, s = d.menu;
+      g.rect(b.x, b.y, b.w, b.h, s.bg);
+      SYNC.forEach(([name], i) => {
+        const y = b.y + i * b.row, hi = i === b.hover;
+        if (hi) g.rect(b.x, y, b.w, b.row, s.hiBg);
+        if (i === state[102]) g.rect(b.x + 6, y + b.row / 2 - 2, 4, 4, hi ? s.hiFg : s.fg);
+        g.text(name, b.x + 16, y + b.row / 2 + s.size * .36, s.size, hi ? s.hiFg : s.fg);
+      });
+      g.frame(b.x - 1, b.y - 1, b.w + 2, b.h + 2, s.line);
+    }
+  }
+}
+const clamp = v => Math.min(1, Math.max(0, v));
+const inside = (b, q) => q.x >= b.x && q.x < b.x + b.w && q.y >= b.y && q.y < b.y + b.h;
+
+for (const [i, el] of document.querySelectorAll('canvas').entries()) {
+  const d = drafts[i];
+  d.canvas = el; d.ctx = el.getContext('2d'); d.menuBox = null; d.texts = [];
+  let drag = null;
+  const pos = e => { const r = el.getBoundingClientRect(); return { x: (e.clientX - r.x) * d.w / r.width, y: (e.clientY - r.y) * d.h / r.height }; };
+  const hit = q => d.parts.find(p => inside(p, q));
+  const change = (id, v) => { state[id] = v; if ('last' in d) d.last = id; drawAll(); };
+
+  el.addEventListener('pointerdown', e => {
+    if (e.button) return;
+    const q = pos(e);
+    if (d.menuBox) {
+      const b = d.menuBox; d.menuBox = null;
+      if (inside(b, q)) change(102, Math.floor((q.y - b.y) / b.row)); else drawAll();
+      return;
+    }
+    const p = hit(q);
+    if (!p) return;
+    const kind = kindOf(p.id);
+    if (kind === 'switch') change(p.id, 1 - state[p.id]);
+    else if (kind === 'menu') {
+      const row = d.menu.row, h = row * SYNC.length;
+      const y = p.y + p.h + h < d.h ? p.y + p.h : p.y - h;
+      d.menuBox = { x: p.x, y, w: p.w, h, row, hover: state[102] };
+      change(102, state[102]);
+    } else {
+      drag = { id: p.id, y: q.y };
+      el.setPointerCapture(e.pointerId);
+      change(p.id, state[p.id]);
+    }
+  });
+  el.addEventListener('pointermove', e => {
+    const q = pos(e);
+    if (drag) {
+      const v = clamp(state[drag.id] + (drag.y - q.y) / (e.shiftKey ? 2000 : 200));
+      drag.y = q.y; change(drag.id, v);
+    } else if (d.menuBox) {
+      const h = inside(d.menuBox, q) ? Math.floor((q.y - d.menuBox.y) / d.menuBox.row) : -1;
+      if (h !== d.menuBox.hover) { d.menuBox.hover = h; drawAll(); }
+    } else {
+      const p = hit(q);
+      el.style.cursor = !p ? 'default' : kindOf(p.id) === 'knob' ? 'ns-resize' : 'pointer';
+    }
+  });
+  const end = () => { drag = null; };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+  el.addEventListener('dblclick', e => {
+    const p = hit(pos(e));
+    if (p && kindOf(p.id) === 'knob') change(p.id, DEFAULTS[p.id]);
+  });
+  el.addEventListener('wheel', e => {
+    const p = hit(pos(e));
+    if (d.menuBox || !p || kindOf(p.id) !== 'knob') return;
+    e.preventDefault();
+    const stepSize = p.id === 120 ? 1 / 24 : e.shiftKey ? .002 : .02;
+    // Shift を押したホイールは、横方向の量として届くことがある。
+    const dir = Math.sign(e.deltaY || e.deltaX);
+    change(p.id, clamp(norm(p.id) - dir * stepSize));
+  }, { passive: false });
+}
+document.addEventListener('pointerdown', e => {
+  let closed = false;
+  for (const d of drafts) if (d.menuBox && e.target !== d.canvas) { d.menuBox = null; closed = true; }
+  if (closed) drawAll();
+});
+const reset = () => { Object.assign(state, DEFAULTS); drafts.forEach(d => { d.menuBox = null; }); drawAll(); };
+document.getElementById('reset').addEventListener('click', reset);
+window.addEventListener('resize', drawAll);
+window.RPB = { drafts, state, reset, set(v) { Object.assign(state, v); drawAll(); } };
+drawAll();
+</script>
+</body>
+</html>

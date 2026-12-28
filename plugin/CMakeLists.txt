@@ -8,14 +8,44 @@ set(SMTG_ENABLE_VSTGUI_SUPPORT ON CACHE BOOL "" FORCE)
 set(SMTG_CREATE_PLUGIN_LINK OFF CACHE BOOL "" FORCE)
 set(SMTG_RUN_VST_VALIDATOR OFF CACHE BOOL "" FORCE)
 set(SMTG_USE_STATIC_CRT ON CACHE BOOL "" FORCE)
-add_subdirectory("${VST3_SDK_DIR}" vst3sdk)
+# ビルド環境にある別の expat を VSTGUI が拾わないよう、同梱のものに固定する
+set(CMAKE_DISABLE_FIND_PACKAGE_EXPAT ON)
+# 既定は VST のロゴ。使用規定の対象なので自前のものにする
+set(SMTG_PACKAGE_ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/resource/plugin.ico")
+# SYSTEM: 自前のコードだけを /W4 /WX にし、SDK のヘッダーの警告は出さない
+add_subdirectory("${VST3_SDK_DIR}" vst3sdk SYSTEM)
 smtg_enable_vst3_sdk()
 
-smtg_add_vst3plugin(Retro-PC-Beeper
-  ids.h plugin.h plugin.cpp factory.cpp
+# SDK は .cpp をプラグイン側でコンパイルさせるので、自前の警告設定から分ける
+add_library(rpb_single_component STATIC
   "${VST3_SDK_DIR}/public.sdk/source/vst/vstsinglecomponenteffect.cpp")
-target_link_libraries(Retro-PC-Beeper PRIVATE rpb_core sdk)
+target_link_libraries(rpb_single_component PUBLIC sdk)
+
+# プラグイン本体とテストで同じものを使う
+add_library(rpb_plugin STATIC
+  ids.h plugin.h plugin.cpp process_block.h process_block.cpp state.h state.cpp)
+target_include_directories(rpb_plugin PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(rpb_plugin PUBLIC rpb_core rpb_single_component)
+
+smtg_add_vst3plugin(Retro-PC-Beeper factory.cpp)
+target_link_libraries(Retro-PC-Beeper PRIVATE rpb_plugin)
 target_compile_definitions(Retro-PC-Beeper PRIVATE RPB_VERSION="${PROJECT_VERSION}")
+
+add_library(rpb_memory_stream STATIC "${VST3_SDK_DIR}/public.sdk/source/common/memorystream.cpp")
+target_link_libraries(rpb_memory_stream PUBLIC sdk_common)
+
+add_executable(rpb_plugin_tests
+  tests/main.cpp tests/test_plugin.cpp
+  "${PROJECT_SOURCE_DIR}/core/tests/alloc_counter.h"
+  "${PROJECT_SOURCE_DIR}/core/tests/alloc_counter.cpp")
+target_link_libraries(rpb_plugin_tests PRIVATE rpb_plugin sdk_hosting rpb_memory_stream)
+target_include_directories(rpb_plugin_tests PRIVATE "${PROJECT_SOURCE_DIR}/core/tests")
+target_include_directories(rpb_plugin_tests SYSTEM PRIVATE
+  "${PROJECT_SOURCE_DIR}/third_party/doctest")
+add_test(NAME plugin COMMAND rpb_plugin_tests)
+
 if(MSVC)
-  target_compile_options(Retro-PC-Beeper PRIVATE /utf-8)
+  foreach(t rpb_plugin Retro-PC-Beeper rpb_plugin_tests)
+    target_compile_options(${t} PRIVATE /W4 /WX /utf-8)
+  endforeach()
 endif()

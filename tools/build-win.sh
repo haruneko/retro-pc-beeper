@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# WSL から Windows 側の Visual Studio でビルドし、中核のテストと validator を走らせる。
+# WSL から Windows 側の Visual Studio でビルドし、中核と接続部のテスト、validator を走らせる。
 # ソースを Windows のローカルディスクへ写してからビルドする(DESIGN §8.3)。
 # 使い方: tools/build-win.sh [Debug|Release]    作業場所は RPB_WIN_WORK で変えられる
 set -euo pipefail
@@ -27,10 +27,11 @@ export VSLANG=1033 WSLENV="${WSLENV:-}:VSLANG"
 "$cmake" -S "$win/src" -B "$win/build" -G "Visual Studio 17 2022" -A x64 \
   "-DVST3_SDK_DIR=$win/vst3sdk" > configure.log 2>&1 || { tail -40 configure.log; exit 1; }
 "$cmake" --build "$win/build" --config "$config" --parallel 8 \
-  --target Retro-PC-Beeper rpb_core_tests validator -- /nologo /v:minimal /p:CL_MPCount=4 \
+  --target Retro-PC-Beeper rpb_core_tests rpb_plugin_tests validator -- /nologo /v:minimal /p:CL_MPCount=4 \
   2>&1 | tee build.log
 
 "$(find build/core -path "*/$config/rpb_core_tests.exe")"
+"$(find build -path "*/$config/rpb_plugin_tests.exe" -print -quit)"
 plugin=$(find build -path "*/VST3/$config/Retro-PC-Beeper.vst3" -type d -print -quit)
 validator=$(find build -path "*/$config/validator.exe" -print -quit)
 "$validator" "$(wslpath -m "$work/$plugin")" > validator.log 2>&1 || { tail -40 validator.log; exit 1; }
