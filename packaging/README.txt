@@ -28,6 +28,17 @@ DAW を終了し、次のフォルダーを削除する。
   C:\Program Files\Common Files\VST3\Retro-PC-Beeper.vst3
 
 
+■ 正式版について
+
+永遠に出ません。
+
+
+■ 不具合が出たら
+
+Buy Claude and make them fix it!
+(ソースコードは下の場所に全部あります。改造も配布も自由です)
+
+
 ■ ライセンス
 
 本体は MIT ライセンスです(LICENSE.txt)。

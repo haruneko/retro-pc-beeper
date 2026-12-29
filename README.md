@@ -3,9 +3,20 @@
 Beep 1 本で音楽を鳴らす不自由さと、その工夫を楽しむための VST3 インストゥルメントです。
 昔の PC で、1 音しか出ない Beep の音程を高速に切り替えて和音のように聞かせた、あの鳴り方を使います。
 
-**開発中です。** 正式版はまだありません。公開までは音、設定項目、保存形式が変わることがあり、途中の版で作った曲は後の版で同じに鳴らないかもしれません。
+![Retro-PC-Beeper の画面](docs/images/screen.png)
 
-作りたいものは [docs/CONCEPT.md](docs/CONCEPT.md)、第一版の内容は [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) にあります。
+## 正式版について
+
+永遠に出ません。
+
+## 不具合が出たら
+
+**Buy Claude and make them fix it!**
+
+ソースは全部ここにあります。MIT ライセンスなので、直すのも、改造するのも、配るのも自由です。
+このプラグインも Claude に作ってもらいました。
+
+Claude に直してもらうときは、先に [docs/CONCEPT.md](docs/CONCEPT.md) と [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) を読ませてください。話が早いです。
 
 ## 動作環境
 
@@ -56,6 +67,10 @@ cmake --build build --config Release --parallel --target Retro-PC-Beeper rpb_cor
 ### 公開の手順
 
 `CMakeLists.txt` の版を上げてコミットし、同じ版のタグ(例: 版が `0.1.0` なら `v0.1.0`)を push すると、GitHub Actions が zip を作って Releases に載せます。
+
+### デモ
+
+`demo/make-demo.sh 20` で、モーツァルト「トルコ行進曲」の 3 音版を MIDI と WAV にします。元の MIDI は [Mutopia Project](https://www.mutopiaproject.org/) のもの(パブリックドメイン)です。動画は `demo/make_video.py` で作ります。
 
 ## ライセンス
 
