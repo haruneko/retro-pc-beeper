@@ -129,4 +129,30 @@ inline constexpr Push kPush[] = {
     {131, 484, 274, 56, 24, "Speaker"},
 };
 
+struct Hint {
+    double x;
+    double y;
+    double size;
+    const char* text;
+};
+inline constexpr Hint kHint[] = {
+    {300, 352, 11, "Drag / Wheel: adjust     Shift: fine     Double-click: reset     Right-click: type a value"},
+};
+
+// 数値の入力欄が出る場所。つまみの値の表示にちょうど重なる。
+inline constexpr double kEntryTextSize = 12;
+struct EntryRect {
+    int param;
+    double x;
+    double y;
+    double w;
+    double h;
+};
+inline constexpr EntryRect kEntryRect[] = {
+    {101, 52, 215, 76, 18},
+    {110, 334, 201, 76, 18},
+    {111, 414, 201, 76, 18},
+    {120, 494, 201, 76, 18},
+};
+
 }  // namespace rpb::gui::layout

@@ -22,6 +22,7 @@ FIELDS = {
     "slide": {"param": NUM, "x": NUM, "y": NUM, "w": NUM, "h": NUM, "left": OPT, "right": OPT},
     "menu": {"param": NUM, "x": NUM, "y": NUM, "w": NUM, "h": NUM, "label": STR, "labelY": NUM},
     "push": {"param": NUM, "x": NUM, "y": NUM, "w": NUM, "h": NUM, "label": STR},
+    "hint": {"x": NUM, "y": NUM, "size": NUM, "text": STR},
 }
 INTEGERS = {"param", "lines"}
 
@@ -36,10 +37,13 @@ def is_number(v):
 
 def check(data):
     """書き間違いを黙って通さない。"""
-    if set(data) != {"width", "height", "lowerY", "font", "colors", "items"}:
+    if set(data) != {"width", "height", "lowerY", "font", "colors", "entry", "items"}:
         raise LayoutError(f"最上位の項目が違う: {sorted(data)}")
     if not all(is_number(data[k]) for k in ("width", "height", "lowerY")):
         raise LayoutError("width、height、lowerY は数")
+    entry = data["entry"]
+    if not isinstance(entry, dict) or set(entry) != {"w", "h", "size"} or not all(map(is_number, entry.values())):
+        raise LayoutError(f"entry は w、h、size の数: {entry}")
     for name, value in data["colors"].items():
         if not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
             raise LayoutError(f"色は #rrggbb で書く: {name} = {value}")
@@ -113,7 +117,23 @@ def make_header(data):
             if item["type"] == kind:
                 out.append("    {" + ", ".join(literal(item.get(key)) for key in fields) + "},")
         out += ["};", ""]
-    out += ["}  // namespace rpb::gui::layout", ""]
+    out += [
+        "// 数値の入力欄が出る場所。つまみの値の表示にちょうど重なる。",
+        f"inline constexpr double kEntryTextSize = {literal(data['entry']['size'])};",
+        "struct EntryRect {",
+        "    int param;",
+        "    double x;",
+        "    double y;",
+        "    double w;",
+        "    double h;",
+        "};",
+        "inline constexpr EntryRect kEntryRect[] = {",
+    ]
+    for item in data["items"]:
+        if item["type"] == "knob":
+            values = (item["param"], *entry_rect(item, data["entry"]))
+            out.append("    {" + ", ".join(map(literal, values)) + "},")
+    out += ["};", "", "}  // namespace rpb::gui::layout", ""]
     return "\n".join(out)
 
 
@@ -129,6 +149,12 @@ def view_area(item):
         return x - 2, y - 2, w + 28, h + 22 + descent
     side = 100 if "left" in item else 0
     return x - side, y, w + 2 * side, h
+
+
+def entry_rect(item, entry):
+    """mock.html の entryRect と同じ式。"""
+    x = item["x"] + item["w"] / 2 - entry["w"] / 2
+    return x, item["y"] + item["h"] + 17, entry["w"], entry["h"]
 
 
 def make_uidesc(data):

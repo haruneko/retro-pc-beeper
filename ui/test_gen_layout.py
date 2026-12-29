@@ -46,6 +46,46 @@ class GenLayoutTest(unittest.TestCase):
             if "label" in item:
                 self.assertIn(f'"{item["label"]}"', header)
 
+    def test_header_has_the_hint(self):
+        header = gen_layout.make_header(layout())
+        self.assertIn("struct Hint {\n    double x;\n    double y;\n    double size;\n    const char* text;\n};", header)
+        self.assertIn(
+            'inline constexpr Hint kHint[] = {\n    {300, 352, 11, "Drag / Wheel: adjust     Shift: fine     '
+            'Double-click: reset     Right-click: type a value"},\n};',
+            header,
+        )
+
+    def test_header_has_the_entry_over_each_knob_value(self):
+        # mock.html の entryRect と同じ場所。つまみの 4 つだけ
+        header = gen_layout.make_header(layout())
+        self.assertIn("inline constexpr double kEntryTextSize = 12;", header)
+        self.assertIn(
+            "inline constexpr EntryRect kEntryRect[] = {\n"
+            "    {101, 52, 215, 76, 18},\n"
+            "    {110, 334, 201, 76, 18},\n"
+            "    {111, 414, 201, 76, 18},\n"
+            "    {120, 494, 201, 76, 18},\n"
+            "};",
+            header,
+        )
+
+    def test_entry_and_hint_mistakes_are_errors(self):
+        hint = next(n for n, i in enumerate(layout()["items"]) if i["type"] == "hint")
+        for change in (
+            lambda d: d.pop("entry"),
+            lambda d: d.update(entry=76),
+            lambda d: d["entry"].pop("size"),
+            lambda d: d["entry"].update(x=1),
+            lambda d: d["entry"].update(w="76"),
+            lambda d: d["items"][hint].pop("text"),
+            lambda d: d["items"][hint].update(size="11"),
+            lambda d: d["items"][hint].update(param=1),
+        ):
+            data = layout()
+            change(data)
+            with self.assertRaises(gen_layout.LayoutError):
+                gen_layout.check(data)
+
     def test_uidesc_has_one_view_per_control(self):
         uidesc = gen_layout.make_uidesc(layout())
         view = views(uidesc)
