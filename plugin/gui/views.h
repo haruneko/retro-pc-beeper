@@ -36,7 +36,9 @@ void drawAll(VSTGUI::CDrawContext& context, const std::function<double(ParamId)>
 
 // ---- 部品
 
-// 部品だけでは分からないことを尋ねる相手。Editor がこれになる。
+class KnobView;
+
+// 部品だけではできないことを頼む相手。Editor がこれになる。
 class PartHost {
 public:
     virtual ~PartHost() = default;
@@ -44,6 +46,10 @@ public:
     virtual double valueOf(ParamId id) const = 0;
     // 数値の入力欄が開いている間は、ホイールを効かせない。
     virtual bool ignoresWheel() const = 0;
+    // つまみが掴まれた。この後の動きと離れは host が受け、dragTo と finishEdit で伝える。
+    virtual void onGrab(KnobView& knob) = 0;
+    // マウスの下にあるもののカーソル。掴んでいる間は、離すまで見た目を変えない。
+    virtual void showCursor(VSTGUI::CCursorType cursor) = 0;
 };
 
 // Interval Mode によって薄く描く部品。
@@ -58,20 +64,17 @@ class KnobView final : public VSTGUI::CControl,
                        public Dimmable,
                        private VSTGUI::CMouseWheelEditingSupport {
 public:
-    KnobView(const VSTGUI::CRect& area, VSTGUI::IControlListener* listener, const PartHost& host,
+    KnobView(const VSTGUI::CRect& area, VSTGUI::IControlListener* listener, PartHost& host,
              const layout::Knob& item);
 
     ParamId id() const { return id_; }
-    bool isDragging() const { return isDragging_; }
+    void dragTo(const VSTGUI::CPoint& at, bool isFine);
     // ドラッグかホイールの操作が続いていれば、その場で終わりを伝える。
     void finishEdit();
 
     void setMode(IntervalMode mode) override;
     void draw(VSTGUI::CDrawContext* context) override;
     void onMouseDownEvent(VSTGUI::MouseDownEvent& event) override;
-    void onMouseMoveEvent(VSTGUI::MouseMoveEvent& event) override;
-    void onMouseUpEvent(VSTGUI::MouseUpEvent& event) override;
-    void onMouseCancelEvent(VSTGUI::MouseCancelEvent& event) override;
     void onMouseWheelEvent(VSTGUI::MouseWheelEvent& event) override;
     void onMouseEnterEvent(VSTGUI::MouseEnterEvent& event) override;
     void onMouseExitEvent(VSTGUI::MouseExitEvent& event) override;
@@ -80,9 +83,8 @@ public:
 
 private:
     void moveBy(double delta);
-    void finishDrag();
 
-    const PartHost& host_;
+    PartHost& host_;
     const layout::Knob& item_;
     const ParamId id_;
     bool isDim_ = false;
@@ -96,7 +98,7 @@ template <class Item>
 class SwitchView final : public VSTGUI::CControl {
 public:
     using DrawFunction = void (*)(VSTGUI::CDrawContext&, const Item&, const PartState&);
-    SwitchView(const VSTGUI::CRect& area, VSTGUI::IControlListener* listener, const Item& item,
+    SwitchView(const VSTGUI::CRect& area, VSTGUI::IControlListener* listener, PartHost& host, const Item& item,
                DrawFunction drawItem);
 
     void draw(VSTGUI::CDrawContext* context) override;
@@ -107,6 +109,7 @@ public:
     CLASS_METHODS_NOCOPY(SwitchView, CControl)
 
 private:
+    PartHost& host_;
     const Item& item_;
     const DrawFunction drawItem_;
 };
@@ -114,7 +117,8 @@ private:
 // クリックで OS のメニューを出す。
 class MenuView final : public VSTGUI::CControl, public Dimmable {
 public:
-    MenuView(const VSTGUI::CRect& area, VSTGUI::IControlListener* listener, const layout::Menu& item);
+    MenuView(const VSTGUI::CRect& area, VSTGUI::IControlListener* listener, PartHost& host,
+             const layout::Menu& item);
 
     // 今の値に印の付いた一覧。
     VSTGUI::SharedPointer<VSTGUI::COptionMenu> createMenu() const;
@@ -132,6 +136,7 @@ public:
 private:
     void popup();
 
+    PartHost& host_;
     const layout::Menu& item_;
     const ParamId id_;
     bool isDim_ = false;
@@ -140,6 +145,6 @@ private:
 // uidesc の custom-view-name(background と、mock.html の部品の種類)から作る。
 // 知らない名前や、配置に無いパラメータなら nullptr。
 VSTGUI::CView* createPart(const std::string& name, const VSTGUI::CRect& area,
-                          VSTGUI::IControlListener* listener, const PartHost& host, std::int32_t tag);
+                          VSTGUI::IControlListener* listener, PartHost& host, std::int32_t tag);
 
 }  // namespace rpb::gui

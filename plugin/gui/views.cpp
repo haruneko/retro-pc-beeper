@@ -213,10 +213,6 @@ CRect bodyOf(const Item& i) {
     return CRect(CPoint(i.x, i.y), CPoint(i.w, i.h));
 }
 
-void setCursor(CView& view, CCursorType cursor) {
-    if (CFrame* frame = view.getFrame()) frame->setCursor(cursor);
-}
-
 // 開始・変更・終了が必ず 1 組になる、1 回きりの変更。
 void changeOnce(CControl& control, double normalized) {
     control.beginEdit();
@@ -228,7 +224,7 @@ void changeOnce(CControl& control, double normalized) {
 
 }  // namespace
 
-KnobView::KnobView(const CRect& area, IControlListener* listener, const PartHost& host,
+KnobView::KnobView(const CRect& area, IControlListener* listener, PartHost& host,
                    const layout::Knob& item)
     : CControl(area, listener, item.param), host_(host), item_(item), id_(idOf(item.param)) {
     setMouseableArea(bodyOf(item));
@@ -246,9 +242,9 @@ void KnobView::draw(CDrawContext* context) {
 }
 
 template <class Item>
-SwitchView<Item>::SwitchView(const CRect& area, IControlListener* listener, const Item& item,
-                             DrawFunction drawItem)
-    : CControl(area, listener, item.param), item_(item), drawItem_(drawItem) {
+SwitchView<Item>::SwitchView(const CRect& area, IControlListener* listener, PartHost& host,
+                             const Item& item, DrawFunction drawItem)
+    : CControl(area, listener, item.param), host_(host), item_(item), drawItem_(drawItem) {
     setMouseableArea(bodyOf(item));
     setTransparency(true);
 }
@@ -259,8 +255,8 @@ void SwitchView<Item>::draw(CDrawContext* context) {
     setDirty(false);
 }
 
-MenuView::MenuView(const CRect& area, IControlListener* listener, const layout::Menu& item)
-    : CControl(area, listener, item.param), item_(item), id_(idOf(item.param)) {
+MenuView::MenuView(const CRect& area, IControlListener* listener, PartHost& host, const layout::Menu& item)
+    : CControl(area, listener, item.param), host_(host), item_(item), id_(idOf(item.param)) {
     setMouseableArea(bodyOf(item));
     setTransparency(true);
 }
@@ -277,39 +273,23 @@ void MenuView::draw(CDrawContext* context) {
 
 void KnobView::onMouseDownEvent(MouseDownEvent& event) {
     if (!event.buttonState.isLeft()) return;
-    invalidMouseWheelEditTimer(this);
+    finishEdit();
     event.consumed = true;
+    event.ignoreFollowUpMoveAndUpEvents(true);  // この後の動きは host から受ける
     if (event.clickCount == 2) {
         changeOnce(*this, plainToNormalized(id_, findParam(id_)->defaultPlain));
-        event.ignoreFollowUpMoveAndUpEvents(true);
         return;
     }
     isDragging_ = true;
     lastY_ = event.mousePosition.y;
     position_ = getValueNormalized();
     beginEdit();
+    host_.onGrab(*this);
 }
 
-void KnobView::onMouseMoveEvent(MouseMoveEvent& event) {
-    if (!isDragging_) return;
-    event.consumed = true;
-    // 窓の外で離されると MouseUp が来ないことがある。
-    if (!event.buttonState.has(MouseButton::Left)) return finishDrag();
-    const bool isFine = event.modifiers.has(ModifierKey::Shift);
-    const double y = event.mousePosition.y;
-    moveBy((lastY_ - y) * (isFine ? kDragStepFine : kDragStep));
-    lastY_ = y;
-}
-
-void KnobView::onMouseUpEvent(MouseUpEvent& event) {
-    if (!isDragging_) return;
-    finishDrag();
-    event.consumed = true;
-}
-
-void KnobView::onMouseCancelEvent(MouseCancelEvent& event) {
-    finishDrag();
-    event.consumed = true;
+void KnobView::dragTo(const CPoint& at, bool isFine) {
+    moveBy((lastY_ - at.y) * (isFine ? kDragStepFine : kDragStep));
+    lastY_ = at.y;
 }
 
 void KnobView::onMouseWheelEvent(MouseWheelEvent& event) {
@@ -328,8 +308,8 @@ void KnobView::onMouseWheelEvent(MouseWheelEvent& event) {
     moveBy(delta * step);
 }
 
-void KnobView::onMouseEnterEvent(MouseEnterEvent&) { setCursor(*this, kCursorVSize); }
-void KnobView::onMouseExitEvent(MouseExitEvent&) { setCursor(*this, kCursorDefault); }
+void KnobView::onMouseEnterEvent(MouseEnterEvent&) { host_.showCursor(kCursorVSize); }
+void KnobView::onMouseExitEvent(MouseExitEvent&) { host_.showCursor(kCursorDefault); }
 
 void KnobView::moveBy(double delta) {
     position_ = std::clamp(position_ + delta, 0.0, 1.0);
@@ -341,11 +321,7 @@ void KnobView::moveBy(double delta) {
 }
 
 void KnobView::finishEdit() {
-    finishDrag();
     invalidMouseWheelEditTimer(this);
-}
-
-void KnobView::finishDrag() {
     if (!isDragging_) return;
     isDragging_ = false;
     endEdit();
@@ -361,11 +337,11 @@ void SwitchView<Item>::onMouseDownEvent(MouseDownEvent& event) {
 
 template <class Item>
 void SwitchView<Item>::onMouseEnterEvent(MouseEnterEvent&) {
-    setCursor(*this, kCursorHand);
+    host_.showCursor(kCursorHand);
 }
 template <class Item>
 void SwitchView<Item>::onMouseExitEvent(MouseExitEvent&) {
-    setCursor(*this, kCursorDefault);
+    host_.showCursor(kCursorDefault);
 }
 
 SharedPointer<COptionMenu> MenuView::createMenu() const {
@@ -398,8 +374,8 @@ void MenuView::onMouseDownEvent(MouseDownEvent& event) {
     event.ignoreFollowUpMoveAndUpEvents(true);
 }
 
-void MenuView::onMouseEnterEvent(MouseEnterEvent&) { setCursor(*this, kCursorHand); }
-void MenuView::onMouseExitEvent(MouseExitEvent&) { setCursor(*this, kCursorDefault); }
+void MenuView::onMouseEnterEvent(MouseEnterEvent&) { host_.showCursor(kCursorHand); }
+void MenuView::onMouseExitEvent(MouseExitEvent&) { host_.showCursor(kCursorDefault); }
 
 namespace {
 
@@ -413,18 +389,18 @@ const Item* findItem(const Item (&items)[N], std::int32_t param) {
 }  // namespace
 
 CView* createPart(const std::string& name, const CRect& area, IControlListener* listener,
-                  const PartHost& host, std::int32_t tag) {
+                  PartHost& host, std::int32_t tag) {
     if (name == "background") return new BackgroundView(area);
     if (name == "knob") {
         if (const auto* i = findItem(layout::kKnob, tag)) return new KnobView(area, listener, host, *i);
     } else if (name == "slide") {
         if (const auto* i = findItem(layout::kSlide, tag))
-            return new SwitchView<layout::Slide>(area, listener, *i, drawSlide);
+            return new SwitchView<layout::Slide>(area, listener, host, *i, drawSlide);
     } else if (name == "menu") {
-        if (const auto* i = findItem(layout::kMenu, tag)) return new MenuView(area, listener, *i);
+        if (const auto* i = findItem(layout::kMenu, tag)) return new MenuView(area, listener, host, *i);
     } else if (name == "push") {
         if (const auto* i = findItem(layout::kPush, tag))
-            return new SwitchView<layout::Push>(area, listener, *i, drawPush);
+            return new SwitchView<layout::Push>(area, listener, host, *i, drawPush);
     }
     return nullptr;
 }

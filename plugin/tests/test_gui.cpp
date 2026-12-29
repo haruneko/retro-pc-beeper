@@ -103,7 +103,9 @@ struct Handler : vst::IComponentHandler, vst::IComponentHandler3 {
 
 // 見えない親の窓と、そこに開いた画面。
 struct Window : Steinberg::IPlugFrame {
-    HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP, 0, 0,
+    static constexpr int kFar = -30000;  // 表示しても見えない所
+    bool isLate = false;  // resizeView を受けるだけで、窓は後から変えるホストの真似
+    HWND hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"", WS_POPUP, kFar, kFar,
                                 600, 360, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     IPtr<IPlugView> view;
 
@@ -129,6 +131,15 @@ struct Window : Steinberg::IPlugFrame {
     }
     // VSTGUI の窓。OS からのメッセージはここに来る。
     HWND child() const { return GetWindow(hwnd, GW_CHILD); }
+    // 描き直しの印は、表示している窓にしか付かない。
+    void show() {
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        UpdateWindow(child());
+        REQUIRE(IsWindowVisible(child()));
+    }
+    void resize(int width, int height) {
+        SetWindowPos(hwnd, nullptr, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
     std::pair<int, int> size() const {
         Steinberg::ViewRect r;
         REQUIRE(view->getSize(&r) == kResultTrue);
@@ -142,8 +153,8 @@ struct Window : Steinberg::IPlugFrame {
     }
 
     tresult PLUGIN_API resizeView(IPlugView* v, Steinberg::ViewRect* r) override {
-        SetWindowPos(hwnd, nullptr, 0, 0, r->getWidth(), r->getHeight(),
-                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if (isLate) return kResultTrue;
+        resize(r->getWidth(), r->getHeight());
         return v->onSize(r);
     }
     tresult PLUGIN_API queryInterface(const TUID, void**) override { return Steinberg::kNoInterface; }
@@ -197,6 +208,20 @@ CPoint center(ParamId id) {
     return {};
 }
 
+// OS が持つ、左右のボタンの状態を作る。
+void setButtons(bool isLeftDown, bool isRightDown) {
+    // OS が本物の状態を後から書き戻すことがあるので、読んで合うまで書き直す。
+    for (int i = 0; i < 100; ++i) {
+        BYTE keys[256];
+        GetKeyboardState(keys);
+        keys[VK_LBUTTON] = isLeftDown ? 0x80 : 0;
+        keys[VK_RBUTTON] = isRightDown ? 0x80 : 0;
+        SetKeyboardState(keys);
+        if ((GetKeyState(VK_LBUTTON) < 0) == isLeftDown && (GetKeyState(VK_RBUTTON) < 0) == isRightDown) return;
+    }
+    FAIL("ボタンの状態を作れない");
+}
+
 struct Mouse {
     VSTGUI::CFrame& frame;
     double scale = 1.0;
@@ -219,6 +244,7 @@ struct Mouse {
         send(e, at);
     }
     void up(CPoint at) {
+        setButtons(false, false);  // 画面は、左が離れたかを OS に聞く。人が本物の左を押していても離れたことにする
         VSTGUI::MouseUpEvent e({}, VSTGUI::MouseButton::Left);
         send(e, at);
     }
@@ -240,6 +266,12 @@ void pump(int ms) {
         }
         Sleep(5);
     } while (GetTickCount64() < until);
+}
+
+// 決まった時間ではなく、起きるまで待つ(混んだ機械では、タイマーが遅れる)。
+bool isCapturedSoon(HWND window) {
+    for (const ULONGLONG until = GetTickCount64() + 5000; GetCapture() != window && GetTickCount64() < until;) pump(0);
+    return GetCapture() == window;
 }
 
 struct Picture {
@@ -615,6 +647,90 @@ TEST_CASE("表示倍率: 開く前でも後でも、大きさ・絵・操作の�
     }
 }
 
+namespace {
+
+// 窓に、描き直しの印が付いている範囲。
+CRect dirtyArea(const Window& w) {
+    RECT r{};
+    GetUpdateRect(w.child(), &r, FALSE);
+    return CRect(r.left, r.top, r.right, r.bottom);
+}
+bool isAllDirty(const Window& w) {
+    return dirtyArea(w) == CRect(CPoint(0, 0), CPoint(w.size().first, w.size().second));
+}
+
+// 描かずにタイマーだけを進め、全体の描き直しが求められた回数を数える。enough 回になるか、時間が来たら返す。
+int countRedraws(const Window& w, int ms, int enough) {
+    int count = 0;
+    const ULONGLONG until = GetTickCount64() + static_cast<ULONGLONG>(ms);
+    do {
+        MSG msg;
+        while (count < enough && PeekMessageW(&msg, nullptr, WM_TIMER, WM_TIMER, PM_REMOVE)) {
+            DispatchMessageW(&msg);
+            if (isAllDirty(w)) ++count;
+            ValidateRect(w.child(), nullptr);
+        }
+        Sleep(2);
+    } while (count < enough && GetTickCount64() < until);
+    return count;
+}
+// 起きるまで待ち(混んだ機械ではタイマーが遅れる)、その後しばらく見て、2 回目が無いことを確かめる。
+bool isRedrawnOnceLater(const Window& w) {
+    return countRedraws(w, 5000, 1) == 1 && countRedraws(w, 400, 1) == 0;
+}
+
+std::size_t differences(const Picture& a, const Picture& b) {
+    REQUIRE(a.pixels.size() == b.pixels.size());
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < a.pixels.size(); ++i) n += a.pixels[i] != b.pixels[i];
+    return n;
+}
+
+}  // namespace
+
+TEST_CASE("描き直し: 倍率を変えた直後に、新しい大きさの全体を描き直す") {
+    Synth s;
+    Window w(s.createView()), fresh(s.createView(), 1.5);
+    w.show();
+    REQUIRE(dirtyArea(w).isEmpty());
+    w.setScale(1.5);
+    CHECK(isAllDirty(w));
+    UpdateWindow(w.child());
+    CHECK(dirtyArea(w).isEmpty());
+    CHECK(differences(screenshot(w), screenshot(fresh)) == 0);
+}
+
+TEST_CASE("描き直し: ホストが後から窓を変えて onSize を呼んだ時も、全体を描き直す") {
+    Synth s;
+    Window w(s.createView()), fresh(s.createView(), 1.5);
+    w.show();
+    w.isLate = true;
+    w.setScale(1.5);
+    CHECK((dirtyArea(w) == CRect(0, 0, 600, 360)));  // 親の窓からはみ出した分には、まだ印が付かない
+    w.resize(900, 540);
+    ValidateRect(w.child(), nullptr);  // 窓を広げただけでは描き直しが起きない場合
+    Steinberg::ViewRect r(0, 0, 900, 540);
+    CHECK(w.view->onSize(&r) == kResultTrue);
+    CHECK(isAllDirty(w));
+    ValidateRect(w.child(), nullptr);
+    CHECK(isRedrawnOnceLater(w));
+    CHECK(differences(screenshot(w), screenshot(fresh)) == 0);
+}
+
+TEST_CASE("描き直し: 印を消されても、少し後にもう一度だけ描き直す") {
+    Synth s;
+    Window w(s.createView());
+    w.show();
+    w.setScale(1.5);
+    w.setScale(1.25);  // 続けて変わっても、後からの描き直しは最後の変更の 1 回
+    ValidateRect(w.child(), nullptr);
+    CHECK(isRedrawnOnceLater(w));
+
+    w.setScale(1.5);
+    w.close();  // 待っている間に閉じても落ちない
+    pump(200);
+}
+
 TEST_CASE("複数: 2 つの画面と 2 つのインスタンスが混ざらない") {
     Synth a, b;
     Window a1(a.createView()), a2(a.createView()), b1(b.createView());
@@ -674,20 +790,6 @@ TEST_CASE("開閉: 何度も開閉しても、窓や描画の資源が増えな�
 
 namespace {
 
-// OS が持つ、左右のボタンの状態を作る。
-void setButtons(bool isLeftDown, bool isRightDown) {
-    // OS が本物の状態を後から書き戻すことがあるので、読んで合うまで書き直す。
-    for (int i = 0; i < 100; ++i) {
-        BYTE keys[256];
-        GetKeyboardState(keys);
-        keys[VK_LBUTTON] = isLeftDown ? 0x80 : 0;
-        keys[VK_RBUTTON] = isRightDown ? 0x80 : 0;
-        SetKeyboardState(keys);
-        if ((GetKeyState(VK_LBUTTON) < 0) == isLeftDown && (GetKeyState(VK_RBUTTON) < 0) == isRightDown) return;
-    }
-    FAIL("ボタンの状態を作れない");
-}
-
 // VSTGUI は、キーボードの本物の Shift を見る。テスト中に人が押していたら、離すまで待つ。
 void waitForShiftRelease() {
     for (int i = 0; i < 1000 && GetAsyncKeyState(VK_SHIFT) < 0; ++i) Sleep(5);
@@ -709,13 +811,22 @@ struct RawMouse {
         SendMessageW(hwnd, message, held, MAKELPARAM(static_cast<int>(at.x * scale), static_cast<int>(at.y * scale)));
     }
     void move(CPoint at) const { send(WM_MOUSEMOVE, at); }
+    // MK_XBUTTON1 と 2 は、親指で押す、戻る / 進むのボタン。
     void press(WPARAM button, CPoint at) {
         held |= button;
+        if (isSide(button)) return sendSide(WM_XBUTTONDOWN, button, at);
         send(button == MK_LBUTTON ? WM_LBUTTONDOWN : button == MK_RBUTTON ? WM_RBUTTONDOWN : WM_MBUTTONDOWN, at);
     }
     void release(WPARAM button, CPoint at) {
         held &= ~button;
+        if (isSide(button)) return sendSide(WM_XBUTTONUP, button, at);
         send(button == MK_LBUTTON ? WM_LBUTTONUP : button == MK_RBUTTON ? WM_RBUTTONUP : WM_MBUTTONUP, at);
+    }
+    static bool isSide(WPARAM button) { return button == MK_XBUTTON1 || button == MK_XBUTTON2; }
+    void sendSide(UINT message, WPARAM button, CPoint at) const {
+        sync();
+        SendMessageW(hwnd, message, MAKEWPARAM(held, button == MK_XBUTTON1 ? XBUTTON1 : XBUTTON2),
+                     MAKELPARAM(static_cast<int>(at.x * scale), static_cast<int>(at.y * scale)));
     }
     void wheel(UINT message, int amount, CPoint at) const {
         POINT p{static_cast<int>(at.x * scale), static_cast<int>(at.y * scale)};
@@ -1025,35 +1136,130 @@ TEST_CASE("入力欄: 打った直後に同じつまみを掴むと打った値�
     CHECK(s.handler.kinds(ParamId::FadeOut) == "bpebpe");
 }
 
-TEST_CASE("入力欄: つまみを掴んでいる間は、左以外のボタンを押しても開かず、ドラッグはそこで 1 組で終わる") {
+// 0.1.1 では、ほかのボタンを押すとドラッグが終わり、このテストもそれを確かめていた。
+// 0.2.0 で要求を変え(左を離すまで続く)、期待する動きを直した。
+TEST_CASE("掴んでいる間: 左以外のボタンを押して離しても、欄もメニューも開かず、左を離すまでドラッグが続く") {
     Synth s;
     Window w(s.createView());
     Entry e{w};
     const CPoint c = center(ParamId::FadeIn);
-    for (WPARAM button : {MK_RBUTTON, MK_MBUTTON}) {
-        for (const CPoint& at : {c, center(ParamId::BendRange), center(ParamId::RealPitch), kNowhere}) {
+    for (WPARAM button : {MK_RBUTTON, MK_MBUTTON, MK_XBUTTON1, MK_XBUTTON2}) {
+        for (const CPoint& at : {c - CPoint(0, 10), center(ParamId::BendRange), center(ParamId::RealPitch), kNowhere}) {
             CAPTURE(button);
             CAPTURE(at.x);
             s.set(ParamId::FadeIn, 0);
             s.handler.edits.clear();
             e.mouse.press(MK_LBUTTON, c);
+            CHECK((GetCapture() == w.child()));
             e.mouse.move(c - CPoint(0, 10));
+            CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(10.0));  // 1 px で 1 ms
             e.mouse.press(button, at);
             CHECK(e.isClosed());
-            CHECK(s.handler.kinds(ParamId::FadeIn) == "bpe");  // 0.1.1 と同じ
+            CHECK(s.handler.kinds(ParamId::FadeIn) == "bp");
             e.mouse.move(c - CPoint(0, 20));
-            CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(10.0));
+            CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(20.0));
             e.mouse.release(button, at);
-            e.mouse.release(MK_LBUTTON, c);
-            pump(20);
+            CHECK(s.handler.kinds(ParamId::FadeIn) == "bp");
+            CHECK(isCapturedSoon(w.child()));  // 窓の外へ出ても動きが届く
+            e.mouse.move(c - CPoint(0, 30));
+            CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(30.0));
+            e.mouse.release(MK_LBUTTON, c - CPoint(0, 30));
+            CHECK((GetCapture() == nullptr));
             CHECK(e.isClosed());
             CHECK(s.handler.menus == 0);
             CHECK(s.handler.kinds(ParamId::FadeIn) == "bpe");
-            CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(10.0));
-            CHECK((GetCapture() != w.child()));
+            e.mouse.move(c - CPoint(0, 60));  // 離した後は動かない
+            CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(30.0));
+            CHECK(s.handler.kinds(ParamId::FadeIn) == "bpe");
         }
     }
+    for (ParamId id : kSwitches) CHECK(s.get(id) == 0.0);
     e.open(ParamId::FadeIn);  // 終わった後は開く
+}
+
+TEST_CASE("掴んでいる間: ほかのボタンを押したまま左を離したら、そこで終わる") {
+    Synth s;
+    Window w(s.createView());
+    Entry e{w};
+    const CPoint c = center(ParamId::FadeIn);
+    for (WPARAM button : {MK_RBUTTON, MK_MBUTTON, MK_XBUTTON1}) {
+        CAPTURE(button);
+        s.set(ParamId::FadeIn, 0);
+        s.handler.edits.clear();
+        e.mouse.press(MK_LBUTTON, c);
+        e.mouse.move(c - CPoint(0, 20));
+        e.mouse.press(button, c - CPoint(0, 20));
+        e.mouse.release(MK_LBUTTON, c - CPoint(0, 20));
+        CHECK(s.handler.kinds(ParamId::FadeIn) == "bpe");
+        CHECK((GetCapture() == nullptr));
+        e.mouse.move(c - CPoint(0, 60));
+        e.mouse.release(button, c);
+        CHECK(e.isClosed());
+        CHECK(s.handler.menus == 0);
+        CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(20.0));
+        CHECK(s.handler.kinds(ParamId::FadeIn) == "bpe");
+    }
+}
+
+TEST_CASE("掴んでいる間: 左の離れを見逃しても、次に左を押した所で前のドラッグが終わる") {
+    Synth s;
+    Window w(s.createView());
+    Mouse m{w.frame()};
+    const CPoint c = center(ParamId::FadeIn);
+    m.down(c);
+    m.move(c - CPoint(0, 20));
+    m.down(c);
+    CHECK(s.handler.kinds(ParamId::FadeIn) == "bpeb");
+    m.move(c - CPoint(0, 20));
+    m.up(c);
+    CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(40.0));
+    CHECK(s.handler.kinds(ParamId::FadeIn) == "bpebpe");
+}
+
+TEST_CASE("掴んでいる間: ほかのボタンを離した直後に画面を閉じても、終わりが 1 回伝わり、落ちない") {
+    Synth s;
+    {
+        Window w(s.createView());
+        RawMouse m{w.child()};
+        const CPoint c = center(ParamId::FadeIn);
+        m.press(MK_LBUTTON, c);
+        m.move(c - CPoint(0, 20));
+        m.press(MK_RBUTTON, c);
+        m.release(MK_RBUTTON, c);
+        w.close();
+    }
+    CHECK(s.handler.kinds(ParamId::FadeIn) == "bpe");
+    pump(100);
+    CHECK((GetCapture() == nullptr));
+}
+
+TEST_CASE("カーソル: つまみは上下、スイッチと Sync は手。掴んでいる間は、ほかの部品の上でも変わらない") {
+    Synth s;
+    Window w(s.createView());
+    Mouse m{w.frame()};
+    // VSTGUI は窓のクラスのカーソルを変える
+    const auto is = [&](LPCWSTR name) {
+        return reinterpret_cast<HCURSOR>(GetClassLongPtrW(w.child(), GCLP_HCURSOR)) == LoadCursorW(nullptr, name);
+    };
+    const CPoint knob = center(ParamId::FadeIn);
+    m.move(knob, VSTGUI::MouseButton::None);
+    CHECK(is(IDC_SIZENS));
+    for (const CPoint& at : {center(ParamId::RealPitch), center(ParamId::IntervalSync), center(ParamId::IntervalMode)}) {
+        m.move(at, VSTGUI::MouseButton::None);
+        CHECK(is(IDC_HAND));
+        m.move(knob, VSTGUI::MouseButton::None);
+        m.down(knob);
+        m.move(at);
+        CHECK(is(IDC_SIZENS));
+        m.move(kNowhere);
+        CHECK(is(IDC_SIZENS));
+        m.move(at);
+        m.up(at);
+        m.move(at, VSTGUI::MouseButton::None);
+        CHECK(is(IDC_HAND));
+    }
+    m.move(kNowhere, VSTGUI::MouseButton::None);
+    CHECK(is(IDC_ARROW));
 }
 
 TEST_CASE("入力欄: ほかの窓へ移ると確定する。フォーカスは移した先に残り、行き来しても勝手に開かない") {
