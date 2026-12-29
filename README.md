@@ -61,7 +61,10 @@ SDK の取得、ビルド、中核のテスト、validator までを行い、最
 
 ### プラグイン(Windows の Git Bash から)
 
+こちらも Visual Studio 2022(C++ によるデスクトップ開発)が必要です。同梱の CMake は PATH に入らないので、最初の行で通します(Community 版の標準の場所。別の版や場所なら読み替えてください)。
+
 ```sh
+export PATH="$PATH:/c/Program Files/Microsoft Visual Studio/2022/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin"
 tools/fetch-sdk.sh ../vst3sdk
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64 \
   -DVST3_SDK_DIR="$(cygpath -m "$PWD/../vst3sdk")" -DCMAKE_DISABLE_FIND_PACKAGE_EXPAT=ON
