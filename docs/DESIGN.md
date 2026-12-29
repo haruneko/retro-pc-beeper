@@ -689,13 +689,15 @@ U で使う小道具(テスト側に置く): 単一周波数の成分を測る�
 
 ブランチは `value-entry`。各段階は「失敗するテストを書く → 通す → 整える」で進め、0.1.1 のテストは消さず、弱めず、常に通ったままにする。push、タグ、公開はしない(利用者が決める)。Windows のビルドは `tools/build-win.sh`(作業場所は `rpb-work`、同時に 1 つ)。
 
-設計のコミットの時点では、mock.html だけが先に進んでいて、`python3 ui/test_gen_layout.py` は落ちる(`gen_layout.py` が `entry` と `hint` をまだ知らないため)。段階 N1 で通す。
+設計のコミットの時点では、mock.html だけが先に進んでいて、`python3 ui/test_gen_layout.py` は落ちる(`gen_layout.py` が `entry` と `hint` をまだ知らないため)。段階 N1 で通した。
+
+段階 N1〜N4 は 2026-12-29 に終わった(結果は DECISIONS)。残るのは、下の「利用者に頼む確認」。
 
 | 段階 | 作るもの | 完了条件 |
 |---|---|---|
 | N1 文字の読み方と、絵の生成 | (1) `core/tests/test_params.cpp` に §4.6 の表と `withUnit = false` のテストを足し、落ちるのを見てから `params.h` / `params.cpp` を直す。(2) `ui/test_gen_layout.py` に `entry`、`hint`、`kEntryRect` のテストを足し、`gen_layout.py` を直して生成し直す。(3) `plugin/tests/test_plugin.cpp` に、DAW 側の文字入力(`getParamValueByString`)が同じ読み方になるテストを足す | WSL で中核のテスト(サニタイザー付き)と `python3 ui/test_gen_layout.py` が通る。`gen_layout.py` を走らせ直しても差分が出ず、`editor.uidesc` は 0.1.1 と同じ。`tools/build-win.sh` で中核・接続部・画面のテストと validator(47 件)が通る。0.1.1 のテストの期待値を変えていない(`git diff main` で足した行だけ) |
 | N2 画面の絵 | (1) `views.cpp` に `drawHint` を足し、背景に描く(mock の同名の関数と同じ)。先に G のテスト「案内の行」を書く。「絵: 色は生成物のとおり」が下の帯の色を見る点(300, 345)は案内の文字に掛かるので、文字の無い点へ移す(色を見ることは変えない)。(2) 四捨五入の境目の値の絵を比べるテストを足し、落ちたら、つまみの下の表示を操作側の値から作る(§7.4) | `tools/build-win.sh` が全部通る。`RPB_GUI_SHOTS` で撮った絵と mock の絵を 100% と 200% で並べ、四角・線・円・文字の位置と色が一致(文字の縁の小差は許す)。入力欄はまだ無い |
-| N3 数値の入力欄 | お手本の `value_entry.h / .cpp` を写して直す(§7.5)。`KnobView` に口を足す。`Editor` に `open`、`onMouseEvent` の上書き、`close` と `setContentScaleFactor` の頭の確定を足す。`plugin/CMakeLists.txt` にファイルと `imm32` を足す。テストは、お手本の `plugin/tests/test_gui.cpp` の入力欄の小道具(`RawMouse`、`Entry`、`EDIT` の窓探し)とテストを写し、§9.2 の「数値入力」の G を全部書いてから実装する | §9.2 の「数値入力」の G が全部通り、0.1.1 のテストもそのまま通る。validator 47 件。§7.5 の【推測】を確かめ、違っていたら REQUIREMENTS → DESIGN → mock の順に直してある。確かめた結果を DECISIONS に書く |
+| N3 数値の入力欄 | お手本の `value_entry.h / .cpp` を写して直す(§7.5)。`KnobView` に口を足す。`Editor` に `open`、`onMouseEvent` の上書き、`close` と `setContentScaleFactor` の頭の確定を足す。`plugin/CMakeLists.txt` にファイルと `imm32` を足す。テストは、お手本の `plugin/tests/test_gui.cpp` の入力欄の小道具(`RawMouse`、`Entry`、`EDIT` の窓探し)とテストを写し、§9.2 の「数値入力」の G を全部書いてから実装する | §9.2 の「数値入力」の G が全部通り、0.1.1 のテストもそのまま通る。validator 47 件。§7.5 の【推測】を確かめ(結果は §7.5 の表)、違っていたら REQUIREMENTS → DESIGN → mock の順に直してある。確かめた結果を DECISIONS に書く |
 | N4 版と説明書、仕上げ | `CMakeLists.txt` の版を 0.2.0 に。README(日本語と英語)と `packaging/README.txt`(日本語と英語)に操作の説明を足す。`demo/shoot-screen.sh` で `docs/images/screen.png` を撮り直す(案内の行が入る)。DECISIONS に結果と、利用者に頼む確認を書く | `bash packaging/test_packaging.sh` が通る。Release で `tools/build-win.sh` が全部通る。main と value-entry でデモ曲の WAV が一致(§9.2 の最後の行)。手元で `packaging/make-zip.sh` の zip を作り、中の README.txt に 0.2.0 と操作の説明が入り、展開した `.vst3` が validator に通る。タグ、push、`C:\Program Files` への導入はしていない |
 
 利用者に頼む確認(ABILITY 6。N4 の後、公開の前。結果は DECISIONS.md に記録):
