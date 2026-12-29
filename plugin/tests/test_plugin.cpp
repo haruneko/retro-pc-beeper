@@ -323,6 +323,32 @@ TEST_CASE("登録: DAW 側の文字入力は、画面の数値入力と同じ読
     }
 }
 
+TEST_CASE("登録: DAW 側の文字入力に、対になっていないサロゲートが来ても例外を漏らさず、値を変えない") {
+    Host h;
+    rpb::Plugin& p = *h.plugin;
+    const std::u16string broken[] = {
+        {char16_t(0xD800)},
+        {char16_t(0xDC00), u'1'},
+        {u'1', char16_t(0xD800)},
+        {char16_t(0xD800), u'1'},
+        {u'1', char16_t(0xDC00), u'2'},
+    };
+    for (const rpb::ParamInfo& info : rpb::paramTable()) {  // 数のものも、選択肢のものも
+        for (std::u16string typed : broken) {
+            CAPTURE(tag(info.id));
+            CAPTURE(typed.size());
+            CAPTURE(static_cast<int>(typed[0]));
+            const ParamValue before = p.getParamNormalized(tag(info.id));
+            ParamValue v = 0.25;
+            tresult result = kResultTrue;
+            CHECK_NOTHROW(result = p.getParamValueByString(tag(info.id), typed.data(), v));
+            CHECK(result != kResultTrue);
+            CHECK(v == 0.25);
+            CHECK(p.getParamNormalized(tag(info.id)) == before);
+        }
+    }
+}
+
 TEST_CASE("バス: モノラル 1 本だけ、イベント入力は 16 チャンネル") {
     Host h;
     SpeakerArrangement mono = SpeakerArr::kMono, stereo = SpeakerArr::kStereo;

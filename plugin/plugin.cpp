@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstring>
+#include <stdexcept>
 #include <string>
 
 #include "gui/editor.h"
@@ -37,8 +38,14 @@ public:
         StringConvert::convert(plainToText(id_, toPlain(normalized)), string);
     }
     bool fromString(const TChar* string, ParamValue& normalized) const override {
+        std::string text;
+        try {
+            text = StringConvert::convert(string);
+        } catch (const std::range_error&) {
+            return false;  // UTF-8 にできない文字。例外をホストへ漏らさない
+        }
         double plain = 0.0;
-        if (!textToPlain(id_, StringConvert::convert(string), plain)) return false;
+        if (!textToPlain(id_, text, plain)) return false;
         normalized = toNormalized(plain);
         return true;
     }
