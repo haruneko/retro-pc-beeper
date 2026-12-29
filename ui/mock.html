@@ -5,12 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Retro-PC-Beeper 画面の原本</title>
 <style>
-  body { margin: 0; padding: 32px 16px; background: #55585c; display: grid; justify-content: center; }
-  canvas { display: block; width: 600px; max-width: 100%; touch-action: none; }
+  body { margin: 0; padding: 32px 16px; background: #55585c; }
+  #stage { position: relative; width: 600px; max-width: 100%; margin: 0 auto; }
+  canvas { display: block; width: 100%; touch-action: none; }
+  /* 数値の入力欄。プラグインでは OS の入力欄(VSTGUI の CTextEdit)になる(DESIGN §7.5)。 */
+  #entry { position: absolute; display: none; box-sizing: border-box; margin: 0; padding: 0; border: 0;
+           border-radius: 0; outline: none; text-align: center; font-weight: bold; }
 </style>
 </head>
 <body>
+<div id="stage">
 <canvas id="view" aria-label="Retro-PC-Beeper の画面"></canvas>
+<input id="entry" type="text" autocomplete="off" spellcheck="false" maxlength="255" aria-label="数値の入力">
+</div>
 <!-- 位置・大きさ・色の原本。C++ 側の定数はここから gen_layout.py で作る(DESIGN §7.2)。 -->
 <script type="application/json" id="rpb-layout">
 {
@@ -41,6 +48,7 @@
     "ledOff": "#5b3a35",
     "ledOn": "#ff4a30"
   },
+  "entry": { "w": 76, "h": 18, "size": 12 },
   "items": [
     { "type": "title", "x": 24, "y": 46, "size": 26, "solid": "Retro-PC-", "striped": "Beeper" },
     { "type": "louver", "x": 328, "y": 20, "w": 248, "lines": 6, "pitch": 6 },
@@ -58,7 +66,10 @@
     { "type": "knob", "param": 120, "x": 500, "y": 120, "w": 64, "h": 64, "label": "Bend Range" },
     { "type": "slide", "param": 103, "x": 134, "y": 284, "w": 52, "h": 26, "left": "Low First", "right": "Press Order" },
     { "type": "push", "param": 130, "x": 384, "y": 274, "w": 56, "h": 24, "label": "Pitch" },
-    { "type": "push", "param": 131, "x": 484, "y": 274, "w": 56, "h": 24, "label": "Speaker" }
+    { "type": "push", "param": 131, "x": 484, "y": 274, "w": 56, "h": 24, "label": "Speaker" },
+
+    { "type": "hint", "x": 300, "y": 352, "size": 11,
+      "text": "Drag / Wheel: adjust     Shift: fine     Double-click: reset     Right-click: type a value" }
   ]
 }
 </script>
@@ -71,13 +82,36 @@ const DEFAULTS = { 100: 0, 101: Math.log(20) / Math.log(200), 102: 2, 103: 0, 11
 const state = { ...DEFAULTS };
 const dimmed = id => (id === 101 && state[100] === 1) || (id === 102 && state[100] === 0);
 const norm = id => id === 120 ? Math.round(state[120] * 24) / 24 : state[id];
-const valueText = id => id === 101 ? Math.pow(200, state[101]).toFixed(1) + ' ms'
-  : id === 102 ? SYNC[state[102]] : id === 120 ? '\u00b1' + Math.round(state[120] * 24) + ' st'
-  : (state[id] * 200).toFixed(1) + ' ms';
+// 表示。unit が偽なら単位なし(入力欄に最初に入れる文字)。
+const valueText = (id, unit = true) => id === 101 ? Math.pow(200, state[101]).toFixed(1) + (unit ? ' ms' : '')
+  : id === 102 ? SYNC[state[102]] : id === 120 ? (unit ? '\u00b1' : '') + Math.round(state[120] * 24) + (unit ? ' st' : '')
+  : (state[id] * 200).toFixed(1) + (unit ? ' ms' : '');
+
+// ---- 数値入力で使う、つまみの実際の値(ms、半音)との変換と、文字の読み方。原本は core/src/params.cpp(DESIGN §4.6)。
+const UNIT = { 101: 'ms', 110: 'ms', 111: 'ms', 120: 'st' };
+const RANGE = { 101: [1, 200], 110: [0, 200], 111: [0, 200], 120: [0, 24] };
+const clampPlain = (id, v) => {
+  v = Math.min(RANGE[id][1], Math.max(RANGE[id][0], v));
+  return id === 120 ? Math.floor(v + .5) : v;  // Bend Range は整数に四捨五入
+};
+const toNorm = (id, v) => id === 101 ? Math.log(v) / Math.log(200) : v / RANGE[id][1];
+const toPlain = id => id === 101 ? Math.pow(200, state[101]) : id === 120 ? Math.round(state[120] * 24) : state[id] * 200;
+// 入力された文字を実際の値にする。読めなければ null。
+const NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)$/;
+function parseText(id, raw) {
+  // 全角の英数字と記号(U+FF01〜FF5E)を半角に、マイナスに見える文字を - に揃え、空白(半角、タブ、全角)を捨てる。
+  let s = raw.replace(/[\uff01-\uff5e]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/[\u2212\u30fc\u2010\u2013\u2014]/g, '-').replace(/[ \t\u3000]/g, '').toLowerCase();
+  if (s.endsWith(UNIT[id])) s = s.slice(0, -UNIT[id].length);
+  if (id === 120 && s.startsWith('\u00b1')) s = s.slice(1);  // 表示どおりの ±2 も読む
+  return NUMBER.test(s) ? clampPlain(id, parseFloat(s)) : null;
+}
 
 // 描画はここにある命令だけを使う。VSTGUI の CDrawContext にそのまま写せるもの(DESIGN §7.1)。
 const canvas = document.getElementById('view'), c = canvas.getContext('2d');
+const entry = document.getElementById('entry');
 let texts = [];
+let editing = null;  // 入力欄が開いているつまみ
 const rect = (x, y, w, h, col) => { c.fillStyle = col; c.fillRect(x, y, w, h); };
 const line = (x1, y1, x2, y2, col, t) => { c.strokeStyle = col; c.lineWidth = t; c.lineCap = 'butt'; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); };
 const disc = (x, y, r, col) => { c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.fill(); };
@@ -125,7 +159,8 @@ function drawKnob(i) {
   const a = at(norm(i.param)), dx = Math.cos(a), dy = Math.sin(a);
   line(x + dx * r * .3, y + dy * r * .3, x + dx * (r - 1), y + dy * (r - 1), dim ? C.faded : C.pointer, 3);
   text(i.label, x, i.y + i.h + 15, 12, ink, 'center');
-  text(valueText(i.param), x, i.y + i.h + 30, 12, ink, 'center', true);
+  // 入力欄が開いているつまみでは値を描かない(欄が同じ場所に出る)。
+  if (editing !== i) text(valueText(i.param), x, i.y + i.h + 30, 12, ink, 'center', true);
 }
 function drawSlide(i) {
   const half = i.w / 2, on = state[i.param] === 1, x = i.x + (on ? half : 0);
@@ -153,7 +188,8 @@ function drawPush(i) {
   rect(i.x + i.w + 11, i.y + 9, 12, 6, on ? C.ledOn : C.ledOff);
   text(i.label, i.x + i.w / 2, i.y + i.h + 20, 12, C.print, 'center');
 }
-const DRAW = { title: drawTitle, louver: drawLouver, panel: drawPanel, knob: drawKnob, slide: drawSlide, menu: drawMenu, push: drawPush };
+function drawHint(i) { text(i.text, i.x, i.y, i.size, C.print, 'center'); }
+const DRAW = { title: drawTitle, louver: drawLouver, panel: drawPanel, knob: drawKnob, slide: drawSlide, menu: drawMenu, push: drawPush, hint: drawHint };
 const ROW = 20;
 let menu = null;
 function draw() {
@@ -163,6 +199,7 @@ function draw() {
   texts = [];
   drawBody();
   for (const i of L.items) DRAW[i.type](i);
+  if (editing) placeEntry();
   if (!menu) return;
   rect(menu.x - 1, menu.y - 1, menu.w + 2, ROW * SYNC.length + 2, C.print);
   SYNC.forEach((s, n) => {
@@ -174,13 +211,22 @@ function draw() {
 const parts = L.items.filter(i => i.param);
 const pos = e => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.x) * L.width / r.width, y: (e.clientY - r.y) * L.height / r.height }; };
 const hit = q => parts.find(p => q.x >= p.x && q.x < p.x + p.w && q.y >= p.y && q.y < p.y + p.h);
+// 右クリックを受ける範囲: つまみの絵と、その下の名前・値の表示まで。gen_layout.py の view_area と同じにする。
+const area = i => ({ x: i.x - 8, y: i.y, w: i.w + 16, h: i.h + 34 });
+// 数値の入力欄が出る場所。値の表示にちょうど重なる。
+const entryRect = i => ({ x: i.x + i.w / 2 - L.entry.w / 2, y: i.y + i.h + 17, w: L.entry.w, h: L.entry.h });
+const hitKnob = q => parts.find(p => { const a = area(p); return p.type === 'knob' && q.x >= a.x && q.x < a.x + a.w && q.y >= a.y && q.y < a.y + a.h; });
 const set = (id, v) => { state[id] = Math.min(1, Math.max(0, v)); draw(); };
 let drag = null;
+let skipMenu = false;  // 一覧を閉じた右クリックでは、欄を開かない
 const menuRow = q => q.x >= menu.x && q.x < menu.x + menu.w && q.y >= menu.y && q.y < menu.y + ROW * SYNC.length ? Math.floor((q.y - menu.y) / ROW) : -1;
 canvas.addEventListener('pointerdown', e => {
+  if (drag) return;  // つまみを掴んでいる間のほかのボタンは無視する
+  closeEntry(true);  // 欄が開いていれば、どのボタンでもまず確定する。その後は今までどおりの扱い
   const q = pos(e), p = hit(q);
+  skipMenu = !!menu;
   if (menu) { const n = menuRow(q); if (n >= 0) state[102] = n; menu = null; draw(); return; }
-  if (!p) return;
+  if (e.button !== 0 || !p) return;
   if (p.type === 'menu') { menu = { x: p.x, y: p.y + p.h + 2, w: p.w, hover: state[102] }; draw(); }
   else if (p.type === 'knob') { drag = { id: p.param, y: q.y }; canvas.setPointerCapture(e.pointerId); }
   else set(p.param, 1 - state[p.param]);
@@ -198,10 +244,67 @@ canvas.addEventListener('wheel', e => {
   const p = hit(pos(e));
   if (menu || !p || p.type !== 'knob') return;
   e.preventDefault();
+  if (editing) return;  // 欄が開いている間は、欄の裏で値を変えない
+  if (drag) return;     // 掴んでいる間のホイールは無視する
   set(p.param, norm(p.param) - Math.sign(e.deltaY || e.deltaX) * (p.param === 120 ? 1 / 24 : e.shiftKey ? .002 : .02));
 }, { passive: false });
+
+// ---- 右クリックの数値入力(REQUIREMENTS「数値入力」)。開くのはつまみだけ。
+function placeEntry() {
+  const r = entryRect(editing), k = canvas.getBoundingClientRect().width / L.width;
+  Object.assign(entry.style, {
+    left: r.x * k + 'px', top: r.y * k + 'px', width: r.w * k + 'px', height: r.h * k + 'px',
+    font: `bold ${L.entry.size * k}px ${L.font}, sans-serif`, background: C.slot, color: C.slotText, caretColor: C.slotText,
+  });
+}
+function openEntry(p) {
+  closeEntry(true);
+  editing = p;
+  entry.value = entry.dataset.initial = valueText(p.param, false);
+  entry.style.display = 'block';
+  draw();
+  entry.focus(); entry.select();
+}
+// commit が真なら確定、偽なら取り消し。文字が開いた時のままなら何もしない。読めなければ値を変えない。
+function closeEntry(commit) {
+  if (!editing) return;
+  const p = editing, s = entry.value;
+  editing = null;
+  entry.blur();  // キー入力の行き先を欄から外す(プラグインなら DAW へ戻す)
+  entry.style.display = 'none';
+  // 開いている間に値が外から変わっていても、文字が開いた時のままなら何もしない(こちらが優先)。
+  if (commit && s !== entry.dataset.initial) {
+    const v = parseText(p.param, s);
+    if (v !== null) state[p.param] = toNorm(p.param, v);
+  }
+  draw();
+}
+canvas.addEventListener('contextmenu', e => {
+  e.preventDefault();
+  if (drag) return;  // 掴んでいる間の右クリックでは開かない
+  closeEntry(true);  // つまみの無い所の右クリックでも、開いていた欄は確定する
+  if (skipMenu) { skipMenu = false; return; }
+  const p = hitKnob(pos(e));
+  if (p) openEntry(p);  // スイッチと一覧の上では開かない(プラグインでは今までどおり DAW のメニュー)
+});
+entry.addEventListener('keydown', e => {
+  e.stopPropagation();  // 入力中のキーを外(プラグインなら DAW)へ渡さない
+  if (e.isComposing) return;  // 日本語入力の変換中の Enter と Esc は、変換の確定と取り消しに使われる
+  if (e.key === 'Enter') { e.preventDefault(); closeEntry(true); }
+  else if (e.key === 'Escape') { e.preventDefault(); closeEntry(false); }
+  else if (e.key === 'Tab') e.preventDefault();  // Tab では何も起きない
+});
+for (const t of ['keyup', 'keypress']) entry.addEventListener(t, e => e.stopPropagation());
+entry.addEventListener('blur', () => closeEntry(true));  // 欄の外をクリック、ほかの窓へ移る
 window.addEventListener('resize', draw);
-window.RPB = { layout: L, texts: () => texts, set(v) { Object.assign(state, DEFAULTS, v); draw(); } };
+
+// 自動の確認と撮影のための口。set は正規化値、plain と poke は実際の値(ms、半音)。
+window.RPB = {
+  layout: L, texts: () => texts, area, entryRect, parseText,
+  get: () => ({ ...state }), plain: id => toPlain(id), text: id => valueText(id), editing: () => editing && editing.param,
+  poke(id, v) { state[id] = toNorm(id, clampPlain(id, v)); draw(); },  // 欄を閉じずに外から値を変える(オートメーションの代わり)
+  set(v) { closeEntry(false); Object.assign(state, DEFAULTS, v); draw(); },
+};
 draw();
 </script>
 </body>
