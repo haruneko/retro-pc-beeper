@@ -36,6 +36,14 @@ void drawAll(VSTGUI::CDrawContext& context, const std::function<double(ParamId)>
 
 // ---- 部品
 
+// 部品だけでは分からないことを尋ねる相手。Editor がこれになる。
+class PartHost {
+public:
+    virtual ~PartHost() = default;
+    // 今の正規化値。CControl の値は float なので、表示が DAW と食い違うことがある。
+    virtual double valueOf(ParamId id) const = 0;
+};
+
 // Interval Mode によって薄く描く部品。
 class Dimmable {
 public:
@@ -48,7 +56,8 @@ class KnobView final : public VSTGUI::CControl,
                        public Dimmable,
                        private VSTGUI::CMouseWheelEditingSupport {
 public:
-    KnobView(const VSTGUI::CRect& area, VSTGUI::IControlListener* listener, const layout::Knob& item);
+    KnobView(const VSTGUI::CRect& area, VSTGUI::IControlListener* listener, const PartHost& host,
+             const layout::Knob& item);
 
     void setMode(IntervalMode mode) override;
     void draw(VSTGUI::CDrawContext* context) override;
@@ -66,6 +75,7 @@ private:
     void moveBy(double delta);
     void finishDrag();
 
+    const PartHost& host_;
     const layout::Knob& item_;
     const ParamId id_;
     bool isDim_ = false;
@@ -123,6 +133,6 @@ private:
 // uidesc の custom-view-name(background と、mock.html の部品の種類)から作る。
 // 知らない名前や、配置に無いパラメータなら nullptr。
 VSTGUI::CView* createPart(const std::string& name, const VSTGUI::CRect& area,
-                          VSTGUI::IControlListener* listener, std::int32_t tag);
+                          VSTGUI::IControlListener* listener, const PartHost& host, std::int32_t tag);
 
 }  // namespace rpb::gui

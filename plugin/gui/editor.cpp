@@ -17,7 +17,7 @@ constexpr char kTemplate[] = "view";
 constexpr auto kModeId = static_cast<Steinberg::Vst::ParamID>(ParamId::IntervalMode);
 
 // 部品とパラメータの結び付けは VST3Editor がする。ここは部品の生成と、薄く描く側の更新だけ。
-class Editor final : public VST3Editor {
+class Editor final : public VST3Editor, private PartHost {
 public:
     explicit Editor(Steinberg::Vst::EditController* controller)
         : VST3Editor(controller, kTemplate, "editor.uidesc") {}
@@ -33,7 +33,7 @@ public:
         }
         const std::string* tagName = attributes.getAttributeValue("control-tag");
         const int32_t tag = tagName ? desc->getTagForName(tagName->c_str()) : -1;
-        CView* view = createPart(*name, CRect(origin, size), this, tag);
+        CView* view = createPart(*name, CRect(origin, size), this, *this, tag);
         if (auto* part = dynamic_cast<Dimmable*>(view)) part->setMode(mode());
         return view;
     }
@@ -69,6 +69,10 @@ public:
     }
 
 private:
+    double valueOf(ParamId id) const override {
+        return getController()->getParamNormalized(static_cast<Steinberg::Vst::ParamID>(id));
+    }
+
     IntervalMode mode() const {
         const double normalized = getController()->getParamNormalized(kModeId);
         return static_cast<IntervalMode>(

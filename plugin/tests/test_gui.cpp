@@ -511,6 +511,24 @@ TEST_CASE("絵: 部品ごとに描いた結果が、切り取らずに全部描�
     }
 }
 
+TEST_CASE("絵: 四捨五入の境目の値でも、DAW の表示と同じ数字を出す") {
+    Synth s;
+    Window w(s.createView());
+    for (const auto& [id, plain] : {std::pair{ParamId::FadeIn, 12.25}, std::pair{ParamId::FadeIn, 0.05},
+                                    std::pair{ParamId::IntervalTime, 5.25}}) {
+        CAPTURE(tag(id));
+        CAPTURE(plain);
+        s.set(id, norm(id, plain));
+        const Picture actual = screenshot(w);
+        const Picture expected = paint(CPoint(layout::kWidth, layout::kHeight), [&](VSTGUI::CDrawContext& c) {
+            rpb::gui::drawAll(c, [&](ParamId p) { return s.get(p); });
+        });
+#if !defined(VSTGUI_LIVE_EDITING)  // Debug では SDK の画面編集用のボタンが重なる
+        CHECK((actual.pixels == expected.pixels));
+#endif
+    }
+}
+
 // 期待する絵を、画面の描画関数を使わずに直接描く。描画関数そのものの誤りも見つけるため。
 TEST_CASE("絵: 操作の案内が下の帯に出る") {
     Synth s;

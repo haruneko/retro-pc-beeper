@@ -228,8 +228,9 @@ void changeOnce(CControl& control, double normalized) {
 
 }  // namespace
 
-KnobView::KnobView(const CRect& area, IControlListener* listener, const layout::Knob& item)
-    : CControl(area, listener, item.param), item_(item), id_(idOf(item.param)) {
+KnobView::KnobView(const CRect& area, IControlListener* listener, const PartHost& host,
+                   const layout::Knob& item)
+    : CControl(area, listener, item.param), host_(host), item_(item), id_(idOf(item.param)) {
     setMouseableArea(bodyOf(item));
     setTransparency(true);
 }
@@ -240,7 +241,7 @@ void KnobView::setMode(IntervalMode mode) {
 }
 
 void KnobView::draw(CDrawContext* context) {
-    drawKnob(*context, item_, {getValueNormalized(), isDim_});
+    drawKnob(*context, item_, {host_.valueOf(id_), isDim_});
     setDirty(false);
 }
 
@@ -406,10 +407,10 @@ const Item* findItem(const Item (&items)[N], std::int32_t param) {
 }  // namespace
 
 CView* createPart(const std::string& name, const CRect& area, IControlListener* listener,
-                  std::int32_t tag) {
+                  const PartHost& host, std::int32_t tag) {
     if (name == "background") return new BackgroundView(area);
     if (name == "knob") {
-        if (const auto* i = findItem(layout::kKnob, tag)) return new KnobView(area, listener, *i);
+        if (const auto* i = findItem(layout::kKnob, tag)) return new KnobView(area, listener, host, *i);
     } else if (name == "slide") {
         if (const auto* i = findItem(layout::kSlide, tag))
             return new SwitchView<layout::Slide>(area, listener, *i, drawSlide);
