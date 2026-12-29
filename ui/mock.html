@@ -218,10 +218,10 @@ const entryRect = i => ({ x: i.x + i.w / 2 - L.entry.w / 2, y: i.y + i.h + 17, w
 const hitKnob = q => parts.find(p => { const a = area(p); return p.type === 'knob' && q.x >= a.x && q.x < a.x + a.w && q.y >= a.y && q.y < a.y + a.h; });
 const set = (id, v) => { state[id] = Math.min(1, Math.max(0, v)); draw(); };
 let drag = null;
-let skipMenu = false;  // 一覧を閉じた右クリックでは、欄を開かない
+let skipMenu = false;  // 一覧を閉じた右クリックと、掴んでいる間に押した右ボタンでは、欄を開かない
 const menuRow = q => q.x >= menu.x && q.x < menu.x + menu.w && q.y >= menu.y && q.y < menu.y + ROW * SYNC.length ? Math.floor((q.y - menu.y) / ROW) : -1;
 canvas.addEventListener('pointerdown', e => {
-  if (drag) return;  // つまみを掴んでいる間のほかのボタンは無視する
+  if (drag) return;  // つまみを掴んでいる間のほかのボタンは無視する(左を離すまでドラッグが続く)
   closeEntry(true);  // 欄が開いていれば、どのボタンでもまず確定する。その後は今までどおりの扱い
   const q = pos(e), p = hit(q);
   skipMenu = !!menu;
@@ -234,6 +234,9 @@ canvas.addEventListener('pointerdown', e => {
 canvas.addEventListener('pointermove', e => {
   const q = pos(e);
   if (menu) { menu.hover = menuRow(q); draw(); return; }
+  // ブラウザーは、2 つ目からのボタンの押し離しを pointermove で伝える。左が離れていたら、そこで終わる。
+  if (drag && e.buttons & 2) skipMenu = true;
+  if (drag && !(e.buttons & 1)) drag = null;
   if (drag) { const y = q.y; set(drag.id, state[drag.id] + (drag.y - y) / (e.shiftKey ? 2000 : 200)); drag.y = y; return; }
   const p = hit(q);
   canvas.style.cursor = !p ? 'default' : p.type === 'knob' ? 'ns-resize' : 'pointer';
