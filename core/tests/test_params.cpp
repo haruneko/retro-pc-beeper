@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <vector>
 
 using namespace rpb;
 
@@ -223,4 +224,119 @@ TEST_CASE("params: 手入力の文字列を読む") {
         CAPTURE(bad);
         CHECK(std::isnan(parse(ParamId::IntervalSync, bad)));
     }
+}
+
+TEST_CASE("params: 単位を付けない文字列化") {
+    CHECK(plainToText(ParamId::IntervalTime, 20, false) == "20.0");
+    CHECK(plainToText(ParamId::IntervalTime, 999, false) == "200.0");
+    CHECK(plainToText(ParamId::FadeIn, 0, false) == "0.0");
+    CHECK(plainToText(ParamId::FadeIn, -0.0, false) == "0.0");
+    CHECK(plainToText(ParamId::FadeOut, 12.5, false) == "12.5");
+    CHECK(plainToText(ParamId::BendRange, 2, false) == "2");
+    CHECK(plainToText(ParamId::BendRange, 24, false) == "24");
+    CHECK(plainToText(static_cast<ParamId>(0), 1, false).empty());
+
+    // 選択肢と Pitch Bend は同じ。単位の無い文字列も、読み戻すと同じ表示になる。
+    for (const ParamInfo& p : paramTable()) {
+        CAPTURE(p.name);
+        const int points = p.stepCount > 0 ? p.stepCount : 500;
+        for (int i = 0; i <= points; ++i) {
+            const double plain = normalizedToPlain(p.id, static_cast<double>(i) / points);
+            const std::string text = plainToText(p.id, plain, false);
+            CAPTURE(text);
+            if (p.isList || p.id == ParamId::PitchBend) CHECK(text == plainToText(p.id, plain));
+            double back = -1.0;
+            REQUIRE(textToPlain(p.id, text, back));
+            CHECK(plainToText(p.id, back, false) == text);
+        }
+    }
+}
+
+namespace {
+
+struct Typed {
+    std::string text;
+    double value;
+};
+
+void checkReadable(ParamId id, const std::vector<Typed>& cases) {
+    for (const Typed& c : cases) {
+        CAPTURE(static_cast<std::uint32_t>(id));
+        CAPTURE(c.text);
+        double plain = kNan;
+        CHECK(textToPlain(id, c.text, plain));
+        CHECK(plain == c.value);
+        CHECK_FALSE(std::signbit(plain));
+    }
+}
+
+void checkUnreadable(ParamId id, const std::vector<std::string>& texts) {
+    for (const std::string& text : texts) {
+        CAPTURE(static_cast<std::uint32_t>(id));
+        CAPTURE(text);
+        double plain = 7.0;
+        CHECK_FALSE(textToPlain(id, text, plain));
+        CHECK(plain == 7.0);
+    }
+}
+
+}  // namespace
+
+// ここから下は DESIGN §4.6 の「読み方の表」。
+TEST_CASE("params: 文字の読み方: Interval Time") {
+    checkReadable(ParamId::IntervalTime,
+                  {{"20", 20}, {"20.0", 20}, {"20ms", 20}, {"20 MS", 20}, {" 2 0 ", 20},
+                   {"２０ｍｓ", 20}, {"２０ＭＳ", 20}, {"+20", 20}, {"＋２０", 20}, {"20.", 20},
+                   {"\t20\t", 20}, {"　２０　ｍｓ　", 20},
+                   {"12.5", 12.5}, {"１２．５", 12.5},
+                   // 範囲の外は近いほうの端
+                   {".5", 1}, {"0", 1}, {"-5", 1}, {"ー５", 1}, {"0.99", 1},
+                   {"999", 200}, {"200.01", 200}, {"5000 ms", 200}});
+    checkUnreadable(ParamId::IntervalTime,
+                    {"", "  ", "　", "abc", "ms", "20 st", "20 ms x", "1.2.3", "nan", "inf", "+-3",
+                     "--3", "1e1", "1E1", "１ｅ１", "1e999", "1,5", "１，５", "0x10", "±20", ".", "+",
+                     "-", "20msms", "三"});
+}
+
+TEST_CASE("params: 文字の読み方: Fade In / Fade Out") {
+    for (ParamId id : {ParamId::FadeIn, ParamId::FadeOut}) {
+        checkReadable(id, {{"0", 0}, {"-0", 0}, {"12.34", 12.34}, {"45 ms", 45}, {".5", 0.5},
+                           {"200", 200}, {"-3", 0}, {"250ms", 200},
+                           // マイナスに見える 5 文字: − ー ‐ – —
+                           {"\u22123", 0}, {"\u30FC3", 0}, {"\u20103", 0}, {"\u20133", 0},
+                           {"\u20143", 0}, {"ー３", 0}});
+        checkUnreadable(id, {"", "ms", "1e1", "1,5", "45 st"});
+    }
+}
+
+TEST_CASE("params: 文字の読み方: Bend Range") {
+    checkReadable(ParamId::BendRange,
+                  {{"12", 12}, {"±7 st", 7}, {"±7", 7}, {"± 7 ST", 7}, {"５ｓｔ", 5}, {"+3", 3},
+                   {"0", 0}, {"24", 24},
+                   // 整数に四捨五入
+                   {"2.5", 3}, {"2.4", 2}, {"2.49", 2}, {"23.6", 24}, {".5", 1}, {".4", 0},
+                   {"99", 24}, {"24.4", 24}, {"-4", 0}, {"±-4", 0}});
+    checkUnreadable(ParamId::BendRange,
+                    {"", "st", "±", "12ms", "2 semitones", "±±2", "2±", "1e1"});
+}
+
+TEST_CASE("params: 文字の読み方: Pitch Bend") {
+    checkReadable(ParamId::PitchBend, {{"-0.5", 0.25}, {"+1", 1}, {"0", 0.5}, {"5", 1}, {"-5", 0}});
+}
+
+TEST_CASE("params: 文字の読み方: 桁が多すぎる数と壊れた文字") {
+    // 数の型からはみ出しても、範囲の外として扱う。
+    const std::string nines(400, '9');
+    checkReadable(ParamId::FadeIn, {{nines, 200}, {"-" + nines, 0},
+                                    {"0." + std::string(400, '0') + "1", 0}});
+    checkReadable(ParamId::BendRange, {{nines, 24}, {"-" + nines, 0}});
+    checkUnreadable(ParamId::FadeIn, {"\xE3", "\xE3\x83", "3\xFF", "\xE3" "33",
+                                      std::string("3\0", 2)});
+}
+
+TEST_CASE("params: 文字の読み方: 選択肢は 0.1.1 のまま") {
+    checkReadable(ParamId::IntervalSync, {{" 1/64t ", 3}});
+    checkReadable(ParamId::Order, {{"\tPRESS ORDER ", 1}});
+    checkUnreadable(ParamId::IntervalSync, {"１／６４", "1 / 64", "3"});
+    checkUnreadable(ParamId::Order, {"PressOrder"});
 }

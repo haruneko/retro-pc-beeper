@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <limits>
 #include <system_error>
 
 namespace rpb {
@@ -81,20 +82,60 @@ std::string_view trim(std::string_view s) noexcept {
     return s.substr(first, s.find_last_not_of(" \t") - first + 1);
 }
 
-bool parseNumber(std::string_view text, std::string_view unit, double& value) noexcept {
-    // from_chars は先頭の + を受け付けない。
-    if (!text.empty() && text.front() == '+') {
-        text.remove_prefix(1);
-        if (!text.empty() && text.front() == '-') return false;
+bool isContinuation(char c) noexcept { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
+
+// 全角とマイナスに見える文字を半角に揃え、空白を捨て、英字を小文字にする。
+// 揃える対象でない文字(± や、壊れた UTF-8)はそのまま残す。
+std::string simplify(std::string_view utf8) {
+    std::string out;
+    for (std::size_t i = 0; i < utf8.size(); ++i) {
+        char c = utf8[i];
+        // 揃える対象は、どれも 3 バイトの文字
+        if ((static_cast<unsigned char>(c) & 0xF0) == 0xE0 && i + 2 < utf8.size() &&
+            isContinuation(utf8[i + 1]) && isContinuation(utf8[i + 2])) {
+            const int code = (c & 0x0F) << 12 | (utf8[i + 1] & 0x3F) << 6 | (utf8[i + 2] & 0x3F);
+            if (code >= 0xFF01 && code <= 0xFF5E) {
+                c = static_cast<char>(code - 0xFEE0);
+            } else if (code == 0x2212 || code == 0x30FC || code == 0x2010 || code == 0x2013 ||
+                       code == 0x2014) {
+                c = '-';
+            } else if (code == 0x3000) {
+                c = ' ';
+            } else {
+                out += utf8.substr(i, 3);
+                i += 2;
+                continue;
+            }
+            i += 2;
+        }
+        if (c != ' ' && c != '\t') out += lower(c);
     }
+    return out;
+}
+
+// [+-](数字列[.数字列] | .数字列) だけを読む。from_chars は指数表記や inf も読むので、先に形を確かめる。
+bool parseNumber(std::string_view text, double& value) noexcept {
+    double sign = 1.0;
+    if (!text.empty() && (text.front() == '+' || text.front() == '-')) {
+        sign = text.front() == '-' ? -1.0 : 1.0;
+        text.remove_prefix(1);
+    }
+    const std::size_t point = std::min(text.find('.'), text.size());
+    const std::string_view whole = text.substr(0, point);
+    const std::string_view fraction = text.substr(std::min(point + 1, text.size()));
+    const auto isDigits = [](std::string_view s) {
+        return s.find_first_not_of("0123456789") == std::string_view::npos;
+    };
+    if ((whole.empty() && fraction.empty()) || !isDigits(whole) || !isDigits(fraction)) return false;
     double v = 0.0;
-    const char* const end = text.data() + text.size();
-    const auto result = std::from_chars(text.data(), end, v);
-    if (result.ec != std::errc{} || !std::isfinite(v)) return false;
-    const std::string_view rest =
-        trim(text.substr(static_cast<std::size_t>(result.ptr - text.data())));
-    if (!rest.empty() && !equalsIgnoreCase(rest, unit)) return false;
-    value = v;
+    const auto result =
+        std::from_chars(text.data(), text.data() + text.size(), v, std::chars_format::fixed);
+    if (result.ec == std::errc::result_out_of_range) {
+        // 型からはみ出すのは、大きすぎる時と、0 に近すぎる時
+        const bool isHuge = whole.find_first_not_of('0') != std::string_view::npos;
+        v = isHuge ? std::numeric_limits<double>::infinity() : 0.0;
+    }
+    value = sign * v;
     return true;
 }
 
@@ -147,41 +188,51 @@ double intervalSyncQuarters(int index) noexcept {
     return kSync[static_cast<std::size_t>(std::clamp(index, 0, last))].quarters;
 }
 
-std::string plainToText(ParamId id, double plain) {
+std::string plainToText(ParamId id, double plain, bool withUnit) {
     const ParamInfo* p = findParam(id);
     if (!p) return {};
     const double v = clampTo(*p, plain);
     if (p->isList) return choiceName(id, static_cast<int>(v));
-    if (id == ParamId::BendRange) return std::string(kPlusMinus) + formatFixed(v, 0) + " st";
+    if (id == ParamId::BendRange) {
+        const std::string number = formatFixed(v, 0);
+        return withUnit ? std::string(kPlusMinus) + number + " " + p->unit : number;
+    }
     if (id == ParamId::PitchBend) {
         const double bend = pitchBendToBipolar(v);
         // 丸めて 0 になる負の値を -0.00 と出さない。
         const std::string magnitude = formatFixed(std::fabs(bend), 2);
         return (bend < 0.0 && magnitude != "0.00" ? "-" : "+") + magnitude;
     }
-    return formatFixed(std::fabs(v), 1) + " " + p->unit;
+    const std::string number = formatFixed(std::fabs(v), 1);
+    return withUnit ? number + " " + p->unit : number;
 }
 
-bool textToPlain(ParamId id, std::string_view text, double& plain) {
+bool textToPlain(ParamId id, std::string_view utf8, double& plain) {
     const ParamInfo* p = findParam(id);
     if (!p) return false;
-    text = trim(text);
     if (p->isList) {
+        const std::string_view name = trim(utf8);
         for (int i = 0; i <= p->stepCount; ++i) {
-            if (equalsIgnoreCase(text, choiceName(id, i))) {
+            if (equalsIgnoreCase(name, choiceName(id, i))) {
                 plain = i;
                 return true;
             }
         }
         return false;
     }
+    const std::string simplified = simplify(utf8);
+    std::string_view text = simplified;
+    const std::string_view unit = p->unit;
+    if (text.size() >= unit.size() && text.substr(text.size() - unit.size()) == unit) {
+        text.remove_suffix(unit.size());
+    }
     if (id == ParamId::BendRange && text.substr(0, kPlusMinus.size()) == kPlusMinus) {
-        text = trim(text.substr(kPlusMinus.size()));
+        text.remove_prefix(kPlusMinus.size());
     }
     double value = 0.0;
-    if (!parseNumber(text, p->unit, value)) return false;
+    if (!parseNumber(text, value)) return false;
     if (id == ParamId::PitchBend) value = value / 2.0 + 0.5;
-    plain = clampTo(*p, value);
+    plain = clampTo(*p, value) + 0.0;  // -0 を 0 にする
     return true;
 }
 

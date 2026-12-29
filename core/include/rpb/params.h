@@ -65,8 +65,9 @@ double intervalSyncQuarters(int index) noexcept;
 
 // 以下はメモリを確保しうるので、オーディオスレッドから呼ばない。
 // 文字列は UTF-8(Bend Range の表示に ± を含む)。
-std::string plainToText(ParamId id, double plain);
-// 単位は省略でき、大文字と小文字は区別しない。読めなければ false を返し plain を変えない。
-bool textToPlain(ParamId id, std::string_view text, double& plain);
+// withUnit = false は、数値の入力欄に最初に入れる文字(Bend Range の ± も付けない)。
+std::string plainToText(ParamId id, double plain, bool withUnit = true);
+// 読み方は DESIGN §4.6。範囲外は丸める。読めなければ false を返し plain を変えない。
+bool textToPlain(ParamId id, std::string_view utf8, double& plain);
 
 }  // namespace rpb
