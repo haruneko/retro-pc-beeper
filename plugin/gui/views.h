@@ -27,6 +27,7 @@ void drawKnob(VSTGUI::CDrawContext& context, const layout::Knob& i, const PartSt
 void drawSlide(VSTGUI::CDrawContext& context, const layout::Slide& i, const PartState& state);
 void drawMenu(VSTGUI::CDrawContext& context, const layout::Menu& i, const PartState& state);
 void drawPush(VSTGUI::CDrawContext& context, const layout::Push& i, const PartState& state);
+void drawHint(VSTGUI::CDrawContext& context, const layout::Hint& i);
 
 bool isDimmed(ParamId id, IntervalMode mode) noexcept;
 

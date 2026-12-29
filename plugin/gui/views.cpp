@@ -163,6 +163,10 @@ void drawPush(CDrawContext& context, const layout::Push& i, const PartState& sta
     c.text(i.label, i.x + i.w / 2, i.y + i.h + 20, 12, color::print, Align::Center);
 }
 
+void drawHint(CDrawContext& context, const layout::Hint& i) {
+    Canvas(context).text(i.text, i.x, i.y, i.size, color::print, Align::Center);
+}
+
 namespace {
 
 void drawBackground(CDrawContext& context) {
@@ -170,6 +174,7 @@ void drawBackground(CDrawContext& context) {
     for (const auto& i : layout::kTitle) drawTitle(context, i);
     for (const auto& i : layout::kLouver) drawLouver(context, i);
     for (const auto& i : layout::kPanel) drawPanel(context, i);
+    for (const auto& i : layout::kHint) drawHint(context, i);
 }
 
 class BackgroundView final : public CView {

@@ -511,12 +511,42 @@ TEST_CASE("絵: 部品ごとに描いた結果が、切り取らずに全部描�
     }
 }
 
+// 期待する絵を、画面の描画関数を使わずに直接描く。描画関数そのものの誤りも見つけるため。
+TEST_CASE("絵: 操作の案内が下の帯に出る") {
+    Synth s;
+    Window w(s.createView());
+    const Picture actual = screenshot(w);
+    const auto convert = [](layout::Color c) { return VSTGUI::CColor(c.r, c.g, c.b); };
+    const Picture expected = paint(CPoint(600, 360), [&](VSTGUI::CDrawContext& c) {
+        c.setDrawMode(VSTGUI::kAntiAliasing | VSTGUI::kNonIntegralMode);
+        c.setFillColor(convert(layout::color::lower));
+        c.drawRect(CRect(0, 0, 600, 360), VSTGUI::kDrawFilled);
+        c.setFillColor(convert(layout::color::bodyShade));  // 画面の下端の線
+        c.drawRect(CRect(0, 358, 600, 360), VSTGUI::kDrawFilled);
+        const char* text = "Drag / Wheel: adjust     Shift: fine     Double-click: reset     Right-click: type a value";
+        c.setFontColor(convert(layout::color::print));
+        c.setFont(VSTGUI::makeOwned<VSTGUI::CFontDesc>("Tahoma", 11, VSTGUI::kNormalFace));
+        c.drawString(text, CPoint(300 - c.getStringWidth(text) / 2, 352 - .5));
+    });
+    int wrong = 0, inked = 0;
+    for (int y = 336; y < 360; ++y) {  // 下のパネルの下端から、画面の下端まで
+        for (int x = 0; x < 600; ++x) {
+            wrong += actual.at(x, y) != expected.at(x, y);
+            inked += y < 358 && expected.at(x, y) != rgb(layout::color::lower);
+        }
+    }
+#if !defined(VSTGUI_LIVE_EDITING)  // Debug では SDK の画面編集用のボタンが重なる
+    CHECK(wrong == 0);
+#endif
+    CHECK(inked > 50);  // 期待する絵にも文字が出ている
+}
+
 TEST_CASE("絵: 色は生成物のとおり") {
     Synth s;
     Window w(s.createView());
     const Picture p = screenshot(w);
     CHECK(p.at(300, 60) == rgb(layout::color::body));
-    CHECK(p.at(300, 345) == rgb(layout::color::lower));
+    CHECK(p.at(12, 350) == rgb(layout::color::lower));
     CHECK(p.at(layout::kPanel[0].x + 5, layout::kPanel[0].y + 5) == rgb(layout::color::panel));
     CHECK(p.at(center(ParamId::RealPitch).x, center(ParamId::RealPitch).y) == rgb(layout::color::button));
 }
