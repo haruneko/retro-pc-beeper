@@ -273,6 +273,56 @@ TEST_CASE("登録: 値の表示と入力") {
     CHECK(v == 0.25);
 }
 
+TEST_CASE("登録: DAW 側の文字入力は、画面の数値入力と同じ読み方") {
+    Host h;
+    rpb::Plugin& p = *h.plugin;
+    // DESIGN §4.6 の表の抜き出し
+    const struct { ParamId id; std::u16string text; double plain; } readable[] = {
+        {ParamId::IntervalTime, u"20", 20},
+        {ParamId::IntervalTime, u"２０ｍｓ", 20},
+        {ParamId::IntervalTime, u" 2 0 ", 20},
+        {ParamId::IntervalTime, u"12.5 MS", 12.5},
+        {ParamId::IntervalTime, u"ー５", 1},
+        {ParamId::IntervalTime, u"999", 200},
+        {ParamId::FadeIn, u"12.34", 12.34},
+        {ParamId::FadeIn, u"\u22123", 0},
+        {ParamId::FadeOut, u"250ms", 200},
+        {ParamId::BendRange, u"± 7 ST", 7},
+        {ParamId::BendRange, u"５ｓｔ", 5},
+        {ParamId::BendRange, u"2.5", 3},
+        {ParamId::BendRange, u"2.4", 2},
+        {ParamId::BendRange, u"99", 24},
+        {ParamId::BendRange, u"-4", 0},
+        {ParamId::PitchBend, u"-0.5", 0.25},
+    };
+    for (const auto& c : readable) {
+        CAPTURE(tag(c.id));
+        CAPTURE(StringConvert::convert(c.text));
+        const ParamValue before = p.getParamNormalized(tag(c.id));
+        std::u16string typed = c.text;
+        ParamValue v = -1.0;
+        CHECK(p.getParamValueByString(tag(c.id), typed.data(), v) == kResultTrue);
+        CHECK(v == norm(c.id, c.plain));
+        // 読むだけで、パラメータは変えない
+        CHECK(p.getParamNormalized(tag(c.id)) == before);
+    }
+    const std::pair<ParamId, std::u16string> unreadable[] = {
+        {ParamId::IntervalTime, u""},      {ParamId::IntervalTime, u"1e1"},
+        {ParamId::IntervalTime, u"20 st"}, {ParamId::IntervalTime, u"1,5"},
+        {ParamId::IntervalTime, u"±20"},   {ParamId::FadeIn, u"abc"},
+        {ParamId::FadeOut, u"１ｅ１"},     {ParamId::BendRange, u"±"},
+        {ParamId::BendRange, u"12ms"},     {ParamId::BendRange, u"1e1"},
+    };
+    for (const auto& [id, text] : unreadable) {
+        CAPTURE(tag(id));
+        CAPTURE(StringConvert::convert(text));
+        std::u16string typed = text;
+        ParamValue v = 0.25;
+        CHECK(p.getParamValueByString(tag(id), typed.data(), v) != kResultTrue);
+        CHECK(v == 0.25);
+    }
+}
+
 TEST_CASE("バス: モノラル 1 本だけ、イベント入力は 16 チャンネル") {
     Host h;
     SpeakerArrangement mono = SpeakerArr::kMono, stereo = SpeakerArr::kStereo;
