@@ -1,5 +1,7 @@
 # Retro-PC-Beeper
 
+[English](#english)
+
 SSG 音源なんかもなかった頃、Beep 音で音楽を作っていた頃の音を VSTi にしました。
 Beep 音なので常に 1 音しか鳴らず、音程を細かく切り替えて無理やり和音っぽく聞かせます。
 

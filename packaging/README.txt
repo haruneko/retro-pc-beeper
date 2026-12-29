@@ -42,3 +42,31 @@ Claude などの AI を買ってソースコードからお直しいただいた
 ソースコード: https://github.com/haruneko/retro-pc-beeper
 
 VST は Steinberg Media Technologies GmbH の商標です。
+
+
+------------------------------------------------------------
+English
+------------------------------------------------------------
+
+A VST3 instrument that plays chords with a single beep by switching
+its pitch rapidly, as old PCs did before sound chips were common.
+Only one note is ever sounding.
+
+Requirements: 64-bit Windows and a 64-bit DAW that supports VST3.
+
+Install:
+1. Close your DAW.
+2. Copy the whole Retro-PC-Beeper.vst3 folder to
+     C:\Program Files\Common Files\VST3\
+3. Start your DAW. If the plug-in is not listed, rescan your plug-ins.
+To update, delete the old folder first. To uninstall, delete the folder.
+
+The software is provided as-is. If you find a bug, tell me and I might
+fix it, but getting an AI such as Claude and having it fix the source
+code is probably the surer way.
+
+License: MIT (LICENSE.txt).
+Third-party licenses: THIRD-PARTY-NOTICES.txt
+Source code: https://github.com/haruneko/retro-pc-beeper
+
+VST is a trademark of Steinberg Media Technologies GmbH.
