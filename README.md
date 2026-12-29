@@ -1,22 +1,14 @@
 # Retro-PC-Beeper
 
-Beep 1 本で音楽を鳴らす不自由さと、その工夫を楽しむための VST3 インストゥルメントです。
-昔の PC で、1 音しか出ない Beep の音程を高速に切り替えて和音のように聞かせた、あの鳴り方を使います。
+SSG 音源なんかもなかった頃、Beep 音で音楽を作っていた頃の音を VSTi にしました。
+Beep 音なので常に 1 音しか鳴らず、音程を細かく切り替えて無理やり和音っぽく聞かせます。
 
 ![Retro-PC-Beeper の画面](docs/images/screen.png)
 
-## 正式版について
+このソフトウェアは As-Is で提供されるものです。不具合などがあったら言ってくれたら直すかもしれませんが、
+Claude などの AI を買ってソースコードからお直しいただいた方が確実かと思われます。
 
-永遠に出ません。
-
-## 不具合が出たら
-
-**Buy Claude and make them fix it!**
-
-ソースは全部ここにあります。MIT ライセンスなので、直すのも、改造するのも、配るのも自由です。
-このプラグインも Claude に作ってもらいました。
-
-Claude に直してもらうときは、先に [docs/CONCEPT.md](docs/CONCEPT.md) と [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) を読ませてください。話が早いです。
+AI に直してもらうときは、先に [docs/CONCEPT.md](docs/CONCEPT.md) と [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) を読ませてください。話が早いです。
 
 ## 動作環境
 
@@ -25,7 +17,7 @@ Claude に直してもらうときは、先に [docs/CONCEPT.md](docs/CONCEPT.md
 
 ## 入れ方
 
-1. [Releases](https://github.com/haruneko/retro-pc-beeper/releases) から `Retro-PC-Beeper-<版>-win64.zip` を取って展開します(公開前は、まだ何もありません)。
+1. [Releases](https://github.com/haruneko/retro-pc-beeper/releases) から `Retro-PC-Beeper-<版>-win64.zip` を取って展開します。
 2. DAW を終了し、中の `Retro-PC-Beeper.vst3` を**フォルダーごと** `C:\Program Files\Common Files\VST3\` へコピーします。
 3. DAW を起動します。一覧に出ないときは、DAW でプラグインを再検索してください。
 
