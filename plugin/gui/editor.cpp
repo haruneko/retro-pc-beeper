@@ -1,9 +1,15 @@
 #include "gui/editor.h"
 
+#define NOMINMAX
+#include <windows.h>
+
+#include <memory>
 #include <string>
 
+#include "gui/value_entry.h"
 #include "gui/views.h"
 #include "vstgui/lib/cframe.h"
+#include "vstgui/lib/events.h"
 #include "vstgui/plugin-bindings/vst3editor.h"
 #include "vstgui/uidescription/uiattributes.h"
 
@@ -16,7 +22,7 @@ namespace {
 constexpr char kTemplate[] = "view";
 constexpr auto kModeId = static_cast<Steinberg::Vst::ParamID>(ParamId::IntervalMode);
 
-// 部品とパラメータの結び付けは VST3Editor がする。ここは部品の生成と、薄く描く側の更新だけ。
+// 部品とパラメータの結び付けは VST3Editor がする。ここは部品の生成、薄く描く側の更新、数値の入力欄の開け閉め。
 class Editor final : public VST3Editor, private PartHost {
 public:
     explicit Editor(Steinberg::Vst::EditController* controller)
@@ -47,7 +53,16 @@ public:
         });
     }
 
+    bool PLUGIN_API open(void* parent, const PlatformType& type) override {
+        if (!VST3Editor::open(parent, type)) return false;
+        CView* root = getFrame()->getView(0);
+        if (auto* container = root ? root->asViewContainer() : nullptr)
+            entry_ = std::make_unique<ValueEntry>(*getController(), *container, static_cast<HWND>(parent));
+        return true;
+    }
+
     void PLUGIN_API close() override {
+        entry_ = nullptr;  // 開いていれば確定する
         // 基底は先に結び付きを切るので、操作の途中で閉じると終わりがホストに伝わらない。
         forEachPart([](CView* view) {
             auto* control = dynamic_cast<CControl*>(view);
@@ -57,6 +72,7 @@ public:
     }
 
     Steinberg::tresult PLUGIN_API setContentScaleFactor(ScaleFactor factor) override {
+        if (entry_) entry_->commitAndReturnFocus();  // OS の入力欄は大きさの変更に追従しない
         const Steinberg::tresult result = VST3Editor::setContentScaleFactor(factor);
         // 窓を作る前に大きさを尋ねるホストにも、拡大後の大きさを答える。
         if (!getFrame()) {
@@ -68,7 +84,40 @@ public:
         return result;
     }
 
+    // フレームは、部品より先にここへ渡す。位置は表示倍率を戻した後の座標。
+    void onMouseEvent(MouseEvent& event, CFrame* source) override {
+        if (entry_ && event.type == EventType::MouseDown && handlePress(event)) return;
+        VST3Editor::onMouseEvent(event, source);
+    }
+
 private:
+    // どのボタンでも、まず欄を確定する。その後は普通の扱い(DESIGN §7.5「マウスを押した時」)。
+    bool handlePress(MouseEvent& event) {
+        if (event.buttonState.isRight()) {
+            // 掴んでいる間は開かない。ドラッグは、0.1.1 と同じくここで終わる
+            if (KnobView* knob = findKnob([](const KnobView& k) { return k.isDragging(); })) {
+                knob->finishEdit();
+                event.consumed = true;
+                return true;
+            }
+        }
+        entry_->commit();
+        if (event.buttonState.isRight()) {
+            const CPoint at = event.mousePosition;
+            if (KnobView* knob = findKnob([&](const KnobView& k) { return k.getViewSize().pointInside(at); })) {
+                knob->finishEdit();
+                entry_->open(knob->id());
+                event.consumed = true;
+                castMouseDownEvent(event).ignoreFollowUpMoveAndUpEvents(true);  // 窓にマウスを捕まえさせない
+                return true;
+            }
+        }
+        entry_->returnFocusAfterPress();
+        return false;
+    }
+
+    bool ignoresWheel() const override { return entry_ && entry_->isOpen(); }
+
     double valueOf(ParamId id) const override {
         return getController()->getParamNormalized(static_cast<Steinberg::Vst::ParamID>(id));
     }
@@ -84,6 +133,18 @@ private:
         CView* root = getFrame() ? getFrame()->getView(0) : nullptr;
         if (auto* container = root ? root->asViewContainer() : nullptr) container->forEachChild(f);
     }
+
+    template <class Predicate>
+    KnobView* findKnob(Predicate matches) {
+        KnobView* found = nullptr;
+        forEachPart([&](CView* view) {
+            auto* knob = dynamic_cast<KnobView*>(view);
+            if (knob && matches(*knob)) found = knob;
+        });
+        return found;
+    }
+
+    std::unique_ptr<ValueEntry> entry_;  // 画面が開いている間だけある
 };
 
 }  // namespace

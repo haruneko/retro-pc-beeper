@@ -42,6 +42,8 @@ public:
     virtual ~PartHost() = default;
     // 今の正規化値。CControl の値は float なので、表示が DAW と食い違うことがある。
     virtual double valueOf(ParamId id) const = 0;
+    // 数値の入力欄が開いている間は、ホイールを効かせない。
+    virtual bool ignoresWheel() const = 0;
 };
 
 // Interval Mode によって薄く描く部品。
@@ -58,6 +60,11 @@ class KnobView final : public VSTGUI::CControl,
 public:
     KnobView(const VSTGUI::CRect& area, VSTGUI::IControlListener* listener, const PartHost& host,
              const layout::Knob& item);
+
+    ParamId id() const { return id_; }
+    bool isDragging() const { return isDragging_; }
+    // ドラッグかホイールの操作が続いていれば、その場で終わりを伝える。
+    void finishEdit();
 
     void setMode(IntervalMode mode) override;
     void draw(VSTGUI::CDrawContext* context) override;

@@ -24,9 +24,10 @@ target_link_libraries(rpb_single_component PUBLIC sdk)
 # プラグイン本体とテストで同じものを使う
 add_library(rpb_plugin STATIC
   ids.h plugin.h plugin.cpp process_block.h process_block.cpp state.h state.cpp
-  gui/editor.h gui/editor.cpp gui/views.h gui/views.cpp gui/layout_generated.h)
+  gui/editor.h gui/editor.cpp gui/views.h gui/views.cpp
+  gui/value_entry.h gui/value_entry.cpp gui/layout_generated.h)
 target_include_directories(rpb_plugin PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(rpb_plugin PUBLIC rpb_core rpb_single_component vstgui_support)
+target_link_libraries(rpb_plugin PUBLIC rpb_core rpb_single_component vstgui_support imm32)
 
 smtg_add_vst3plugin(Retro-PC-Beeper factory.cpp)
 target_link_libraries(Retro-PC-Beeper PRIVATE rpb_plugin)

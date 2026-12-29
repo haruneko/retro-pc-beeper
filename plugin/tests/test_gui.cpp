@@ -1,4 +1,6 @@
+#define NOMINMAX
 #include <windows.h>
+#include <imm.h>
 
 #include <algorithm>
 #include <cmath>
@@ -7,6 +9,7 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <string>
@@ -19,12 +22,14 @@
 #include "ids.h"
 #include "plugin.h"
 #include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
+#include "pluginterfaces/vst/ivstcontextmenu.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 #include "public.sdk/source/vst/hosting/module.h"
 #include "vstgui/lib/cbitmap.h"
 #include "vstgui/lib/cframe.h"
 #include "vstgui/lib/coffscreencontext.h"
 #include "vstgui/lib/controls/ccontrol.h"
+#include "vstgui/lib/controls/ctextedit.h"
 #include "vstgui/lib/events.h"
 #include "vstgui/lib/platform/platformfactory.h"
 #include "vstgui/plugin-bindings/vst3editor.h"
@@ -56,8 +61,9 @@ struct Edit {
     double value;
 };
 
-struct Handler : vst::IComponentHandler {
+struct Handler : vst::IComponentHandler, vst::IComponentHandler3 {
     std::vector<Edit> edits;
+    int menus = 0;  // ホストのメニューを求められた回数
     virtual ~Handler() = default;
     tresult PLUGIN_API beginEdit(vst::ParamID id) override {
         edits.push_back({'b', id, 0});
@@ -72,7 +78,15 @@ struct Handler : vst::IComponentHandler {
         return kResultOk;
     }
     tresult PLUGIN_API restartComponent(int32) override { return kResultOk; }
-    tresult PLUGIN_API queryInterface(const TUID, void**) override { return Steinberg::kNoInterface; }
+    vst::IContextMenu* PLUGIN_API createContextMenu(IPlugView*, const vst::ParamID*) override {
+        ++menus;
+        return nullptr;
+    }
+    tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
+        QUERY_INTERFACE(iid, obj, vst::IComponentHandler3::iid, vst::IComponentHandler3)
+        *obj = nullptr;
+        return Steinberg::kNoInterface;
+    }
     uint32 PLUGIN_API addRef() override { return 1; }
     uint32 PLUGIN_API release() override { return 1; }
 
@@ -113,6 +127,8 @@ struct Window : Steinberg::IPlugFrame {
         REQUIRE(support);
         CHECK(support->setContentScaleFactor(static_cast<float>(scale)) == kResultTrue);
     }
+    // VSTGUI の窓。OS からのメッセージはここに来る。
+    HWND child() const { return GetWindow(hwnd, GW_CHILD); }
     std::pair<int, int> size() const {
         Steinberg::ViewRect r;
         REQUIRE(view->getSize(&r) == kResultTrue);
@@ -654,6 +670,749 @@ TEST_CASE("開閉: 何度も開閉しても、窓や描画の資源が増えな�
 #endif
     CHECK(resources(GR_GDIOBJECTS) <= gdi);
     CHECK(resources(GR_USEROBJECTS) <= user);
+}
+
+namespace {
+
+// OS が持つ、左右のボタンの状態を作る。
+void setButtons(bool isLeftDown, bool isRightDown) {
+    // OS が本物の状態を後から書き戻すことがあるので、読んで合うまで書き直す。
+    for (int i = 0; i < 100; ++i) {
+        BYTE keys[256];
+        GetKeyboardState(keys);
+        keys[VK_LBUTTON] = isLeftDown ? 0x80 : 0;
+        keys[VK_RBUTTON] = isRightDown ? 0x80 : 0;
+        SetKeyboardState(keys);
+        if ((GetKeyState(VK_LBUTTON) < 0) == isLeftDown && (GetKeyState(VK_RBUTTON) < 0) == isRightDown) return;
+    }
+    FAIL("ボタンの状態を作れない");
+}
+
+// VSTGUI は、キーボードの本物の Shift を見る。テスト中に人が押していたら、離すまで待つ。
+void waitForShiftRelease() {
+    for (int i = 0; i < 1000 && GetAsyncKeyState(VK_SHIFT) < 0; ++i) Sleep(5);
+}
+
+// OS からのマウスのメッセージ。どのボタンが押されているかも、OS と同じように持つ。
+struct RawMouse {
+    HWND hwnd;
+    double scale = 1.0;
+    WPARAM held = 0;
+
+    ~RawMouse() {
+        held = 0;
+        sync();
+    }
+    void sync() const { setButtons((held & MK_LBUTTON) != 0, (held & MK_RBUTTON) != 0); }
+    void send(UINT message, CPoint at) const {
+        sync();
+        SendMessageW(hwnd, message, held, MAKELPARAM(static_cast<int>(at.x * scale), static_cast<int>(at.y * scale)));
+    }
+    void move(CPoint at) const { send(WM_MOUSEMOVE, at); }
+    void press(WPARAM button, CPoint at) {
+        held |= button;
+        send(button == MK_LBUTTON ? WM_LBUTTONDOWN : button == MK_RBUTTON ? WM_RBUTTONDOWN : WM_MBUTTONDOWN, at);
+    }
+    void release(WPARAM button, CPoint at) {
+        held &= ~button;
+        send(button == MK_LBUTTON ? WM_LBUTTONUP : button == MK_RBUTTON ? WM_RBUTTONUP : WM_MBUTTONUP, at);
+    }
+    void wheel(UINT message, int amount, CPoint at) const {
+        POINT p{static_cast<int>(at.x * scale), static_cast<int>(at.y * scale)};
+        ClientToScreen(hwnd, &p);
+        waitForShiftRelease();
+        SendMessageW(hwnd, message, MAKEWPARAM(held, amount), MAKELPARAM(p.x, p.y));
+    }
+};
+
+struct Entry {
+    Window& w;
+    double scale = 1.0;
+    RawMouse mouse{w.child(), scale};
+
+    HWND edit() const { return FindWindowExW(w.child(), nullptr, L"EDIT", nullptr); }
+    int count() const {
+        int n = 0;
+        for (HWND h = nullptr; (h = FindWindowExW(w.child(), h, L"EDIT", nullptr)) != nullptr;) ++n;
+        return n;
+    }
+    // OS の入力欄も、その下の部品も残っていない。
+    bool isClosed() const {
+        bool isVisible = false;
+        w.frame().getView(0)->asViewContainer()->forEachChild([&](VSTGUI::CView* v) {
+            if (dynamic_cast<VSTGUI::CTextEdit*>(v)) isVisible = isVisible || v->isVisible();
+        });
+        return !edit() && !isVisible;
+    }
+    void click(WPARAM button, CPoint at) {
+        mouse.press(button, at);
+        mouse.release(button, at);
+    }
+    void open(ParamId id) {
+        click(MK_RBUTTON, center(id));
+        REQUIRE((edit() != nullptr));
+    }
+    std::wstring text() const {
+        wchar_t s[256] = {};
+        GetWindowTextW(edit(), s, 256);
+        return s;
+    }
+    void type(const wchar_t* s) const { SendMessageW(edit(), WM_SETTEXT, 0, reinterpret_cast<LPARAM>(s)); }
+    // 押したキーは、フォーカスのある窓に届く。文字への変換も OS に任せる。
+    static void key(WPARAM k) {
+        waitForShiftRelease();
+        PostMessageW(GetFocus(), WM_KEYDOWN, k, 1);
+        pump(20);
+    }
+};
+
+std::wstring wide(const std::string& s) { return {s.begin(), s.end()}; }  // ASCII だけ
+
+void setPlain(Synth& s, ParamId id, double plain) { s.set(id, norm(id, plain)); }
+
+// その部品の通知だけを並べた文字列。続く変更もまとめない。
+std::string editsOf(const Synth& s, ParamId id) {
+    std::string kinds;
+    for (const Edit& e : s.handler.edits) if (e.id == tag(id)) kinds += e.kind;
+    return kinds;
+}
+
+const CPoint kNowhere(300, 60);  // 部品の無い所
+const ParamId kSwitches[] = {ParamId::IntervalMode, ParamId::Order, ParamId::RealPitch, ParamId::RealSpeaker};
+
+}  // namespace
+
+TEST_CASE("入力欄: 絵・名前・値のどこを右クリックしても、値の位置に開き、単位なしの値が全部選ばれている") {
+    Synth s;
+    setPlain(s, ParamId::FadeIn, 12.5);
+    Window w(s.createView());
+    Entry e{w};
+    const std::map<ParamId, std::wstring> texts{{ParamId::IntervalTime, L"20.0"}, {ParamId::FadeIn, L"12.5"},
+                                                {ParamId::FadeOut, L"0.0"}, {ParamId::BendRange, L"2"}};
+    REQUIRE(std::size(layout::kEntryRect) == texts.size());
+    for (const auto& i : layout::kEntryRect) {
+        CAPTURE(i.param);
+        const auto id = static_cast<ParamId>(i.param);
+        const double x = i.x + i.w / 2;
+        for (const CPoint& at : {center(id), CPoint(x, i.y - 8), CPoint(x, i.y + i.h - 2)}) {
+            e.click(MK_RBUTTON, at);
+            REQUIRE((e.edit() != nullptr));
+            CHECK(e.count() == 1);
+            CHECK((GetFocus() == e.edit()));
+            CHECK((e.text() == texts.at(id)));
+            DWORD from = 1, to = 0;
+            SendMessageW(e.edit(), EM_GETSEL, reinterpret_cast<WPARAM>(&from), reinterpret_cast<LPARAM>(&to));
+            CHECK(from == 0);
+            CHECK(to == e.text().size());
+        }
+    }
+    Entry::key(VK_ESCAPE);
+    CHECK(e.isClosed());
+    CHECK(s.handler.menus == 0);  // つまみの上では、ホストのメニューを求めない
+    CHECK(s.handler.edits.empty());
+}
+
+#if !defined(VSTGUI_LIVE_EDITING)  // Debug では SDK の画面編集用のメニューが開き、閉じるまで戻らない
+TEST_CASE("入力欄: スイッチ、Sync の選択、部品の無い所の右クリックでは開かず、今までどおりホストに任せる") {
+    Synth s;
+    Window w(s.createView());
+    Entry e{w};
+    std::vector<CPoint> places{center(ParamId::IntervalSync), kNowhere, CPoint(320, 150), CPoint(300, 352)};
+    for (ParamId id : kSwitches) places.push_back(center(id));
+    for (const CPoint& at : places) {
+        CAPTURE(at.x);
+        CAPTURE(at.y);
+        s.handler.menus = 0;
+        e.click(MK_RBUTTON, at);
+        CHECK(e.isClosed());
+        CHECK(s.handler.menus == 1);
+    }
+    CHECK(s.handler.edits.empty());
+    for (ParamId id : kSwitches) CHECK(s.get(id) == 0.0);
+}
+#endif
+
+TEST_CASE("入力欄: 薄く表示中の Time でも開いて入り、Interval Mode は変わらない") {
+    Synth s;
+    s.set(ParamId::IntervalMode, 1);
+    Window w(s.createView());
+    Entry e{w};
+    e.open(ParamId::IntervalTime);
+    e.type(L"35");
+    Entry::key(VK_RETURN);
+    CHECK(e.isClosed());
+    CHECK(s.plain(ParamId::IntervalTime) == doctest::Approx(35.0));
+    CHECK(s.get(ParamId::IntervalMode) == 1.0);
+    CHECK(s.handler.kinds(ParamId::IntervalTime) == "bpe");
+}
+
+TEST_CASE("入力欄: 文字と背景の色は、原本の slotText と slot") {
+    Synth s;
+    s.set(ParamId::IntervalMode, 1);  // 薄い Time でも同じ色
+    Window w(s.createView());
+    Entry e{w};
+    for (const auto& i : layout::kEntryRect) {
+        CAPTURE(i.param);
+        e.open(static_cast<ParamId>(i.param));
+        // OS の入力欄は、描く前にこのメッセージで色を尋ねる
+        const HDC dc = CreateCompatibleDC(nullptr);
+        const auto brush = reinterpret_cast<HBRUSH>(SendMessageW(w.child(), WM_CTLCOLOREDIT, reinterpret_cast<WPARAM>(dc),
+                                                                 reinterpret_cast<LPARAM>(e.edit())));
+        const COLORREF text = GetTextColor(dc), back = GetBkColor(dc);
+        DeleteDC(dc);
+        LOGBRUSH fill{};
+        GetObjectW(brush, sizeof fill, &fill);
+        const auto color = [](layout::Color c) { return RGB(c.r, c.g, c.b); };
+        CHECK(text == color(layout::color::slotText));
+        CHECK(back == color(layout::color::slot));
+        CHECK(fill.lbColor == color(layout::color::slot));  // 文字の無い所
+    }
+}
+
+TEST_CASE("入力欄: 倍率を変えても、位置と文字の大きさが値の表示に合う") {
+    Synth s;
+    for (double scale : {1.0, 1.5, 2.0}) {
+        CAPTURE(scale);
+        Window before(s.createView(), scale), after(s.createView());
+        after.setScale(scale);
+        for (Window* w : {&before, &after}) {
+            Entry e{*w, scale};
+            for (const auto& i : layout::kEntryRect) {
+                CAPTURE(i.param);
+                e.open(static_cast<ParamId>(i.param));
+                RECT r;
+                GetWindowRect(e.edit(), &r);
+                MapWindowPoints(nullptr, w->child(), reinterpret_cast<POINT*>(&r), 2);
+                CHECK(std::abs(r.left - i.x * scale) <= 1);
+                CHECK(std::abs(r.right - (i.x + i.w) * scale) <= 1);
+                CHECK(r.top >= i.y * scale - 1);  // 上下は、文字の高さに合わせて少し縮む
+                CHECK(r.bottom <= (i.y + i.h) * scale + 1);
+                CHECK(std::abs((r.top + r.bottom) / 2.0 - (i.y + i.h / 2) * scale) <= 1);
+                LOGFONTW font{};
+                GetObjectW(reinterpret_cast<HFONT>(SendMessageW(e.edit(), WM_GETFONT, 0, 0)), sizeof font, &font);
+                CHECK(std::abs(std::abs(font.lfHeight) - layout::kEntryTextSize * scale) <= 1);
+                CHECK(font.lfWeight == FW_BOLD);
+                CHECK((std::wstring(font.lfFaceName) == wide(layout::kFont)));
+            }
+            Entry::key(VK_ESCAPE);
+        }
+    }
+}
+
+TEST_CASE("入力欄: Enter は確定、Esc は取り消し。閉じたらキーは親の窓に届き、次の欄も開いて閉じられる") {
+    Synth s;
+    Window w(s.createView());
+    Entry e{w};
+    for (int i = 0; i < 2; ++i) {
+        setPlain(s, ParamId::FadeIn, 3);
+        s.handler.edits.clear();
+        e.open(ParamId::FadeIn);
+        e.type(L"12.5");
+        CHECK(s.handler.edits.empty());  // 打っている間は伝えない
+        Entry::key(VK_RETURN);
+        CHECK(e.isClosed());
+        CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(12.5));
+        CHECK(s.handler.kinds(ParamId::FadeIn) == "bpe");
+        REQUIRE(s.handler.edits.size() == 3);
+        CHECK(s.handler.edits[1].value == s.get(ParamId::FadeIn));
+        CHECK(control(w, ParamId::FadeIn).getValueNormalized() == doctest::Approx(s.get(ParamId::FadeIn)));
+        CHECK((GetFocus() == w.hwnd));
+
+        s.handler.edits.clear();
+        e.open(ParamId::FadeIn);
+        e.type(L"30");
+        Entry::key(VK_ESCAPE);
+        CHECK(e.isClosed());
+        CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(12.5));
+        CHECK(s.handler.edits.empty());
+        CHECK((GetFocus() == w.hwnd));
+    }
+}
+
+TEST_CASE("入力欄: 画面の中のどこをどのボタンで押しても、確定してから普通の扱いになる") {
+    Synth s;
+    Window w(s.createView());
+    Entry e{w};
+    const CPoint same = center(ParamId::FadeIn), other = center(ParamId::BendRange), push = center(ParamId::RealPitch);
+    for (WPARAM button : {MK_LBUTTON, MK_RBUTTON, MK_MBUTTON}) {
+        for (const CPoint& at : {kNowhere, push, other, same}) {
+            CAPTURE(button);
+            CAPTURE(at.x);
+            const bool isRight = button == MK_RBUTTON, isOnKnob = at == other || at == same;
+#if defined(VSTGUI_LIVE_EDITING)
+            if (isRight && !isOnKnob) continue;
+#endif
+            setPlain(s, ParamId::FadeIn, 3);
+            const double pitch = s.get(ParamId::RealPitch);
+            e.open(ParamId::FadeIn);
+            e.type(L"12.5");
+            s.handler.edits.clear();
+            s.handler.menus = 0;
+            e.mouse.press(button, at);
+            CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(12.5));
+            CHECK(editsOf(s, ParamId::FadeIn) == (button == MK_LBUTTON && at == same ? "bpeb" : "bpe"));
+            CHECK(s.handler.menus == (isRight && !isOnKnob ? 1 : 0));
+            CHECK((GetCapture() == w.child()) == (button == MK_LBUTTON && isOnKnob));
+            if (isRight && isOnKnob) {
+                CHECK(e.count() == 1);
+                CHECK((e.text() == (at == other ? L"2" : L"12.5")));
+                CHECK((GetFocus() == e.edit()));
+            } else {
+                CHECK(e.isClosed());
+                CHECK((GetFocus() == w.hwnd));
+            }
+            e.mouse.release(button, at);
+            if (isRight && isOnKnob) {
+                CHECK(e.count() == 1);  // ボタンを離しても閉じない
+                Entry::key(VK_RETURN);
+            }
+            CHECK(e.isClosed());
+            CHECK((GetFocus() == w.hwnd));
+            CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(12.5));
+            CHECK(editsOf(s, ParamId::FadeIn) == (button == MK_LBUTTON && at == same ? "bpebe" : "bpe"));
+            CHECK((s.get(ParamId::RealPitch) != pitch) == (button == MK_LBUTTON && at == push));
+        }
+    }
+}
+
+TEST_CASE("入力欄: スイッチを左で押すと、確定してから 1 回だけ切り替わる") {
+    Synth s;
+    Window w(s.createView());
+    Entry e{w};
+    for (ParamId id : kSwitches) {
+        CAPTURE(tag(id));
+        s.handler.edits.clear();
+        e.click(MK_LBUTTON, center(id));
+        const std::string plainClick = editsOf(s, id);  // 欄が開いていない時の 1 回ぶんの通知
+        s.set(id, 0);
+        setPlain(s, ParamId::IntervalTime, 20);
+        e.open(ParamId::IntervalTime);
+        e.type(L"50");
+        s.handler.edits.clear();
+        e.click(MK_LBUTTON, center(id));
+        pump(20);
+        CHECK(e.isClosed());
+        CHECK(s.plain(ParamId::IntervalTime) == doctest::Approx(50.0));
+        CHECK(s.get(id) == 1.0);
+        CHECK(editsOf(s, ParamId::IntervalTime) == "bpe");
+        CHECK(editsOf(s, id) == plainClick);
+        REQUIRE(s.handler.edits.size() == 3 + plainClick.size());
+        CHECK(s.handler.edits[2].id == tag(ParamId::IntervalTime));  // 先に欄の 3 つ、その後にスイッチ
+        CHECK((GetFocus() == w.hwnd));
+    }
+}
+
+TEST_CASE("入力欄: 打った直後に同じつまみを掴むと打った値が残り、そこから動く。フォーカスを戻してもドラッグが続く") {
+    Synth s;
+    Window w(s.createView());
+    Entry e{w};
+    const CPoint c = center(ParamId::FadeOut);
+    e.open(ParamId::FadeOut);
+    e.type(L"20");
+    e.click(MK_LBUTTON, c);
+    CHECK(s.plain(ParamId::FadeOut) == doctest::Approx(20.0));
+    CHECK(s.handler.kinds(ParamId::FadeOut) == "bpebe");
+    s.handler.edits.clear();
+    e.open(ParamId::FadeOut);
+    e.type(L"30");
+    e.mouse.press(MK_LBUTTON, c);
+    CHECK((GetFocus() == w.hwnd));
+    pump(30);
+    e.mouse.move(c - CPoint(0, 20));
+    e.mouse.move(c - CPoint(0, 40));
+    CHECK(s.plain(ParamId::FadeOut) == doctest::Approx(70.0));  // 1 px で 1 ms
+    e.mouse.release(MK_LBUTTON, c);
+    CHECK(s.handler.kinds(ParamId::FadeOut) == "bpebpe");
+}
+
+TEST_CASE("入力欄: つまみを掴んでいる間は、左以外のボタンを押しても開かず、ドラッグはそこで 1 組で終わる") {
+    Synth s;
+    Window w(s.createView());
+    Entry e{w};
+    const CPoint c = center(ParamId::FadeIn);
+    for (WPARAM button : {MK_RBUTTON, MK_MBUTTON}) {
+        for (const CPoint& at : {c, center(ParamId::BendRange), center(ParamId::RealPitch), kNowhere}) {
+            CAPTURE(button);
+            CAPTURE(at.x);
+            s.set(ParamId::FadeIn, 0);
+            s.handler.edits.clear();
+            e.mouse.press(MK_LBUTTON, c);
+            e.mouse.move(c - CPoint(0, 10));
+            e.mouse.press(button, at);
+            CHECK(e.isClosed());
+            CHECK(s.handler.kinds(ParamId::FadeIn) == "bpe");  // 0.1.1 と同じ
+            e.mouse.move(c - CPoint(0, 20));
+            CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(10.0));
+            e.mouse.release(button, at);
+            e.mouse.release(MK_LBUTTON, c);
+            pump(20);
+            CHECK(e.isClosed());
+            CHECK(s.handler.menus == 0);
+            CHECK(s.handler.kinds(ParamId::FadeIn) == "bpe");
+            CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(10.0));
+            CHECK((GetCapture() != w.child()));
+        }
+    }
+    e.open(ParamId::FadeIn);  // 終わった後は開く
+}
+
+TEST_CASE("入力欄: ほかの窓へ移ると確定する。フォーカスは移した先に残り、行き来しても勝手に開かない") {
+    Synth s;
+    Window w(s.createView()), other(s.createView());
+    Entry e{w};
+    for (HWND to : {other.hwnd, w.hwnd}) {  // 別の窓と、同じ DAW の画面
+        s.set(ParamId::FadeIn, 0);
+        s.handler.edits.clear();
+        e.open(ParamId::FadeIn);
+        e.type(L"6");
+        SetFocus(to);
+        CHECK(e.isClosed());
+        CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(6.0));
+        CHECK(s.handler.kinds(ParamId::FadeIn) == "bpe");
+        CHECK((GetFocus() == to));
+        for (HWND h : {w.child(), other.hwnd, w.hwnd, w.child(), to}) {
+            SetFocus(h);
+            pump(10);
+            CHECK(e.isClosed());
+        }
+        CHECK(s.handler.kinds(ParamId::FadeIn) == "bpe");
+    }
+    e.open(ParamId::FadeIn);
+    Entry::key(VK_RETURN);
+    CHECK(e.isClosed());
+}
+
+TEST_CASE("入力欄: 画面を閉じると確定する") {
+    Synth s;
+    {
+        Window w(s.createView());
+        Entry e{w};
+        e.open(ParamId::BendRange);
+        e.type(L"12");
+    }
+    CHECK(s.plain(ParamId::BendRange) == 12.0);
+    CHECK(s.handler.kinds(ParamId::BendRange) == "bpe");
+}
+
+TEST_CASE("入力欄: 倍率が変わると確定し、キーは親の窓へ戻る。続けて開いた欄も Enter で閉じる") {
+    Synth s;
+    Window w(s.createView());
+    {
+        Entry e{w};
+        e.open(ParamId::FadeIn);
+        e.type(L"8");
+        w.setScale(1.5);
+        CHECK(e.isClosed());
+        CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(8.0));
+        CHECK(s.handler.kinds(ParamId::FadeIn) == "bpe");
+        CHECK((GetFocus() == w.hwnd));
+    }
+    Entry e{w, 1.5};
+    e.open(ParamId::FadeIn);
+    e.type(L"9");
+    Entry::key(VK_RETURN);
+    CHECK(e.isClosed());
+    CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(9.0));
+    CHECK((GetFocus() == w.hwnd));
+    // 欄が開いていなければ、フォーカスに触らない
+    Window other(s.createView());
+    SetFocus(other.hwnd);
+    w.setScale(1.0);
+    CHECK((GetFocus() == other.hwnd));
+}
+
+TEST_CASE("入力欄: Tab では何も起きない。変換が処理したキーでも閉じない") {
+    Synth s;
+    Window w(s.createView());
+    Entry e{w};
+    e.open(ParamId::FadeIn);
+    e.type(L"8");
+    for (WPARAM k : {VK_TAB, VK_PROCESSKEY}) {
+        Entry::key(k);
+        REQUIRE((e.edit() != nullptr));
+        CHECK((GetFocus() == e.edit()));
+        CHECK((e.text() == L"8"));
+    }
+    CHECK(s.handler.edits.empty());
+    Entry::key(VK_RETURN);
+    CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(8.0));
+}
+
+TEST_CASE("入力欄: 日本語入力の変換中に閉じても、打った数字が入る") {
+    Synth s;
+    Window w(s.createView()), other(s.createView());
+    Entry e{w};
+    e.open(ParamId::FadeIn);
+    wchar_t composing[] = L"３０";
+    bool isComposing = false;
+    if (HIMC context = ImmGetContext(e.edit())) {
+        ImmSetOpenStatus(context, TRUE);
+        ImmSetCompositionStringW(context, SCS_SETSTR, composing, 2 * sizeof(wchar_t), nullptr, 0);
+        pump(50);  // 変換中になるのは、メッセージが回った後
+        isComposing = ImmGetCompositionStringW(context, GCS_COMPSTR, nullptr, 0) > 0;
+        ImmReleaseContext(e.edit(), context);
+    }
+    if (!isComposing) {
+        MESSAGE("日本語入力が無いので、確かめていない");
+        return;
+    }
+    CHECK(s.handler.edits.empty());
+    SUBCASE("部品の無い所を押す") { e.click(MK_LBUTTON, kNowhere); }
+    SUBCASE("別のつまみを右クリック") {
+        e.click(MK_RBUTTON, center(ParamId::BendRange));
+        CHECK((e.text() == L"2"));
+        Entry::key(VK_ESCAPE);
+    }
+    SUBCASE("ほかの窓へ移る") { SetFocus(other.hwnd); }
+    SUBCASE("倍率が変わる") { w.setScale(1.5); }
+    SUBCASE("画面を閉じる") { w.close(); }
+    CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(30.0));
+    CHECK(s.handler.kinds(ParamId::FadeIn) == "bpe");
+    if (w.view) CHECK(e.isClosed());
+}
+
+TEST_CASE("入力欄: 文字が開いた時のままなら、確定しても何もしない。外から変わった値も残る") {
+    Synth s;
+    Window w(s.createView()), other(s.createView());
+    Entry e{w};
+    const std::function<void()> ways[] = {
+        [] { Entry::key(VK_RETURN); },
+        [&] { e.click(MK_LBUTTON, kNowhere); },
+        [&] { SetFocus(other.hwnd); },
+        [&] { w.setScale(1.0); },
+    };
+    for (const auto& close : ways) {
+        setPlain(s, ParamId::FadeIn, 12.34);
+        const double before = s.get(ParamId::FadeIn);
+        e.open(ParamId::FadeIn);
+        CHECK((e.text() == L"12.3"));
+        close();
+        CHECK(e.isClosed());
+        CHECK(s.get(ParamId::FadeIn) == before);
+
+        e.open(ParamId::FadeIn);
+        setPlain(s, ParamId::FadeIn, 40);
+        pump(60);
+        CHECK((e.text() == L"12.3"));
+        close();
+        CHECK(e.isClosed());
+        CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(40.0));
+    }
+    CHECK(s.handler.edits.empty());
+}
+
+TEST_CASE("入力欄: 開いている間に値が変わっても、打ち直せば打った値になる") {
+    Synth s;
+    Window w(s.createView());
+    Entry e{w};
+    e.open(ParamId::FadeIn);
+    e.type(L"7");
+    setPlain(s, ParamId::FadeIn, 40);
+    pump(60);
+    CHECK((e.text() == L"7"));
+    Entry::key(VK_RETURN);
+    CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(7.0));
+}
+
+TEST_CASE("入力欄: 開いている間は、どこで回してもホイールが効かず、欄も開いたまま") {
+    Synth s;
+    Window w(s.createView());
+    Entry e{w};
+    e.open(ParamId::BendRange);
+    for (const auto& i : layout::kKnob) {
+        e.mouse.wheel(WM_MOUSEWHEEL, 120, center(static_cast<ParamId>(i.param)));
+        e.mouse.wheel(WM_MOUSEHWHEEL, 60, center(static_cast<ParamId>(i.param)));
+    }
+    const RawMouse{e.edit()}.wheel(WM_MOUSEWHEEL, 120, CPoint(5, 5));  // 欄そのものの上
+    CHECK((e.edit() != nullptr));
+    CHECK(s.handler.edits.empty());
+    Entry::key(VK_ESCAPE);
+    e.mouse.wheel(WM_MOUSEWHEEL, 60, center(ParamId::BendRange));
+    e.mouse.wheel(WM_MOUSEWHEEL, 60, center(ParamId::BendRange));
+    CHECK(s.plain(ParamId::BendRange) == 3.0);  // 閉じれば効く。開いている間の分は溜まっていない
+}
+
+TEST_CASE("入力欄: ホイールの直後に開いても、開始と終了が対になる") {
+    Synth s;
+    Window w(s.createView());
+    Entry e{w};
+    e.mouse.wheel(WM_MOUSEWHEEL, 120, center(ParamId::FadeIn));
+    e.open(ParamId::FadeIn);
+    CHECK(s.handler.kinds(ParamId::FadeIn) == "bpe");
+    e.type(L"9");
+    Entry::key(VK_RETURN);
+    pump(600);
+    CHECK(s.handler.kinds(ParamId::FadeIn) == "bpebpe");
+    CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(9.0));
+}
+
+TEST_CASE("入力欄: 打った文字の読み方。範囲外は端、読めない文字と空は何もしない") {
+    Synth s;
+    Window w(s.createView());
+    Entry e{w};
+    const struct {
+        ParamId id;
+        const wchar_t* text;
+        double plain;
+    } readable[] = {
+        {ParamId::IntervalTime, L" 1 2.5 MS ", 12.5},
+        {ParamId::IntervalTime, L"\uFF11\uFF12\uFF0E\uFF15\uFF4D\uFF53", 12.5},  // 12.5ms(全角)
+        {ParamId::IntervalTime, L"0", 1},
+        {ParamId::IntervalTime, L"999", 200},
+        {ParamId::FadeIn, L"12.34", 12.34},
+        {ParamId::FadeIn, L"\u30FC\uFF13", 0},  // ー3(全角)
+        {ParamId::FadeOut, L"250ms", 200},
+        {ParamId::BendRange, L"\u00B17 st", 7},
+        {ParamId::BendRange, L"2.5", 3},
+        {ParamId::BendRange, L"2.4", 2},
+        {ParamId::BendRange, L"99", 24},
+        {ParamId::BendRange, L"-4", 0},
+    };
+    for (const auto& c : readable) {
+        CAPTURE(tag(c.id));
+        CAPTURE(c.plain);
+        setPlain(s, c.id, 5);
+        s.handler.edits.clear();
+        e.open(c.id);
+        e.type(c.text);
+        Entry::key(VK_RETURN);
+        CHECK(e.isClosed());
+        CHECK(s.plain(c.id) == doctest::Approx(c.plain));
+        CHECK(s.handler.kinds(c.id) == "bpe");
+    }
+    s.handler.edits.clear();
+    // 最後の 1 つは、対になっていないサロゲート
+    for (const wchar_t* text : {L"", L" ", L"abc", L"1e1", L"1,5", L"--3", L"\xD800"}) {
+        for (const auto& i : layout::kEntryRect) {
+            const auto id = static_cast<ParamId>(i.param);
+            const double before = s.get(id);
+            e.open(id);
+            e.type(text);
+            Entry::key(VK_RETURN);
+            CHECK(e.isClosed());
+            CHECK(s.get(id) == before);
+        }
+    }
+    e.open(ParamId::IntervalTime);  // 違う単位
+    e.type(L"20 st");
+    Entry::key(VK_RETURN);
+    CHECK(s.handler.edits.empty());
+}
+
+TEST_CASE("入力欄: 1 文字ずつ打つと、選ばれていた値が置き換わる。スペースも欄に入り、親の窓には届かない") {
+    Synth s;
+    Window w(s.createView());
+    Entry e{w};
+    e.open(ParamId::FadeIn);
+    for (int k : {int('1'), VK_SPACE, int('5')}) Entry::key(k);
+    CHECK((e.text() == L"1 5"));
+    CHECK((GetFocus() == e.edit()));
+    // 矢印、Home、End、消すキーは、OS の入力欄の標準の動き
+    for (int k : {VK_HOME, VK_RIGHT, VK_DELETE, VK_END, int('2'), VK_LEFT, VK_DECIMAL}) Entry::key(k);
+    CHECK((e.text() == L"15.2"));
+    Entry::key(VK_RETURN);
+    CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(15.2));
+}
+
+namespace {
+
+// 出た OS のメニューを見て、すぐ閉じる。メニューの持ち主の窓に差し込む。
+struct MenuWatch {
+    static inline WNDPROC original = nullptr;
+    static inline std::function<void(HMENU)> onMenu;
+    HWND hwnd;
+
+    MenuWatch(HWND h, std::function<void(HMENU)> f) : hwnd(h) {
+        onMenu = std::move(f);
+        original = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(h, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&proc)));
+    }
+    ~MenuWatch() { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(original)); }
+    static LRESULT CALLBACK proc(HWND h, UINT message, WPARAM wp, LPARAM lp) {
+        if (message == WM_ENTERIDLE && wp == MSGF_MENU) {
+            onMenu(reinterpret_cast<HMENU>(SendMessageW(reinterpret_cast<HWND>(lp), MN_GETHMENU, 0, 0)));
+            return 0;
+        }
+        return CallWindowProcW(original, h, message, wp, lp);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("入力欄: 欄の中の右クリックでは、OS のメニューが出て、欄は開いたまま") {
+    Synth s;
+    Window w(s.createView());
+    Entry e{w};
+    e.open(ParamId::FadeIn);
+    e.type(L"8");
+    HWND edit = e.edit();
+    bool hasCopyAndPaste = false;
+    {
+        MenuWatch watch(edit, [&](HMENU menu) {
+            const auto has = [&](UINT id) { return GetMenuState(menu, id, MF_BYCOMMAND) != UINT(-1); };
+            hasCopyAndPaste = has(WM_COPY) && has(WM_PASTE);
+            EndMenu();
+        });
+        SendMessageW(edit, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(5, 5));
+        SendMessageW(edit, WM_RBUTTONUP, 0, MAKELPARAM(5, 5));
+    }
+    CHECK(hasCopyAndPaste);
+    CHECK((e.edit() == edit));
+    CHECK(s.handler.menus == 0);
+    CHECK(s.handler.edits.empty());
+    Entry::key(VK_RETURN);
+    CHECK(s.plain(ParamId::FadeIn) == doctest::Approx(8.0));
+}
+
+TEST_CASE("入力欄: 開いたまま画面を閉じることを繰り返しても、窓や描画の資源が増えない") {
+    Synth s;
+    const auto cycle = [&] {
+        Window w(s.createView());
+        Entry e{w};
+        e.open(ParamId::FadeIn);
+        pump(0);
+    };
+    const auto resources = [](DWORD kind) { return GetGuiResources(GetCurrentProcess(), kind); };
+    for (int i = 0; i < 5; ++i) cycle();
+    const DWORD gdi = resources(GR_GDIOBJECTS), user = resources(GR_USEROBJECTS);
+#ifdef _DEBUG
+    _CrtMemState before, after;
+    _CrtMemCheckpoint(&before);
+#endif
+    for (int i = 0; i < 50; ++i) cycle();
+#ifdef _DEBUG
+    _CrtMemCheckpoint(&after);
+    CHECK(after.lCounts[_NORMAL_BLOCK] < before.lCounts[_NORMAL_BLOCK] + 50);
+#endif
+    CHECK(resources(GR_GDIOBJECTS) <= gdi);
+    CHECK(resources(GR_USEROBJECTS) <= user);
+}
+
+TEST_CASE("入力欄: 開いたまま Sync の選択を左で押すと、確定してから一覧が出る。閉じた後のキーは親の窓に届く") {
+    Synth s;
+    Window w(s.createView());
+    Entry e{w};
+    e.open(ParamId::IntervalTime);
+    e.type(L"50");
+    int menus = 0, items = 0;
+    double timeAtMenu = 0;
+    bool wasClosedAtMenu = false;
+    {
+        MenuWatch watch(w.child(), [&](HMENU menu) {
+            ++menus;
+            items = GetMenuItemCount(menu);
+            timeAtMenu = s.plain(ParamId::IntervalTime);
+            wasClosedAtMenu = e.isClosed();
+            EndMenu();
+        });
+        e.click(MK_LBUTTON, center(ParamId::IntervalSync));
+        pump(20);
+    }
+    CHECK(menus == 1);
+    CHECK(items == 8);
+    CHECK(timeAtMenu == doctest::Approx(50.0));
+    CHECK(wasClosedAtMenu);
+    CHECK(s.handler.kinds(ParamId::IntervalTime) == "bpe");
+    CHECK((GetFocus() == w.hwnd));
 }
 
 // できあがったバンドルを、ホストと同じ手順で読み込む。

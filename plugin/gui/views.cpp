@@ -314,6 +314,7 @@ void KnobView::onMouseCancelEvent(MouseCancelEvent& event) {
 
 void KnobView::onMouseWheelEvent(MouseWheelEvent& event) {
     event.consumed = true;
+    if (host_.ignoresWheel()) return;
     const double delta = event.deltaY != 0 ? event.deltaY : event.deltaX;
     if (isDragging_ || delta == 0) return;
     const int steps = findParam(id_)->stepCount;
@@ -337,6 +338,11 @@ void KnobView::moveBy(double delta) {
     if (getValue() == before) return;
     valueChanged();
     invalid();
+}
+
+void KnobView::finishEdit() {
+    finishDrag();
+    invalidMouseWheelEditTimer(this);
 }
 
 void KnobView::finishDrag() {
