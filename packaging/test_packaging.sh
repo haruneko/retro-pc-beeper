@@ -51,6 +51,8 @@ check "LICENSE が同じ" cmp "$repo/LICENSE" "$tmp/x/LICENSE.txt"
 check "NOTICES が同じ" cmp "$repo/THIRD-PARTY-NOTICES.txt" "$tmp/x/THIRD-PARTY-NOTICES.txt"
 readme_version() { grep -q "$(bash "$here/version.sh")" "$tmp/x/README.txt" && ! grep -q '@VERSION@' "$tmp/x/README.txt"; }
 check "README に版が入る" readme_version
+readme_controls() { grep -q '右クリック.*数値' "$tmp/x/README.txt" && grep -qi 'right-click.*type a value' "$tmp/x/README.txt"; }
+check "README に数値入力の説明が日本語と英語で入る" readme_controls
 
 fake "$tmp/nodll"; rm "$tmp/nodll/Retro-PC-Beeper.vst3/Contents/x86_64-win/Retro-PC-Beeper.vst3"
 check "本体が無ければ断る" rejects make_zip "$tmp/nodll/Retro-PC-Beeper.vst3" "$tmp/out2"

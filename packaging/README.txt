@@ -28,6 +28,16 @@ DAW を終了し、次のフォルダーを削除する。
   C:\Program Files\Common Files\VST3\Retro-PC-Beeper.vst3
 
 
+■ 操作
+
+つまみ(Time、Fade In、Fade Out、Bend Range)の操作です。
+
+- ドラッグ、ホイール: 値を変える(Shift を押しながらだと細かく動く)
+- ダブルクリック: 初期値に戻す
+- 右クリック: 数値を入力する(Enter で確定、Esc で取り消し。欄の外を押しても確定)
+  単位(ms、st)は省略できます。全角のままでも入ります。
+
+
 ■ 不具合について
 
 このソフトウェアは As-Is で提供されるものです。不具合などがあったら言ってくれたら直すかもしれませんが、
@@ -60,6 +70,13 @@ Install:
      C:\Program Files\Common Files\VST3\
 3. Start your DAW. If the plug-in is not listed, rescan your plug-ins.
 To update, delete the old folder first. To uninstall, delete the folder.
+
+Knobs (Time, Fade In, Fade Out, Bend Range):
+- Drag or use the wheel to change a value (hold Shift for fine steps).
+- Double-click to reset.
+- Right-click to type a value. Enter or a click outside the box applies
+  it, Esc cancels. The unit (ms, st) is optional, and full-width
+  characters work too.
 
 The software is provided as-is. If you find a bug, tell me and I might
 fix it, but getting an AI such as Claude and having it fix the source

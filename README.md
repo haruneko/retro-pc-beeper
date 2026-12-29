@@ -20,6 +20,7 @@ A beeper can only play one note at a time, so programs switched its pitch rapidl
 
 - **Install:** download the zip from [Releases](https://github.com/haruneko/retro-pc-beeper/releases), close your DAW, and copy the whole `Retro-PC-Beeper.vst3` folder to `C:\Program Files\Common Files\VST3\`.
 - **Settings:** switching interval (1 to 200 ms, or synced to tempo), note order, fade in/out, bend range, and optional emulation of the timer's pitch rounding and a small PC speaker.
+- **Knobs:** drag or use the wheel to change a value (hold Shift for fine steps), double-click to reset, right-click to type a value. Enter or a click outside the box applies it, Esc cancels. The unit is optional, and full-width characters work too.
 - **Tested in** ABILITY 6 only.
 
 The software is provided as-is. If you find a bug, tell me and I might fix it, but getting an AI such as Claude and having it fix the source code is probably the surer way.
@@ -36,6 +37,18 @@ The software is provided as-is. If you find a bug, tell me and I might fix it, b
 3. DAW を起動します。一覧に出ないときは、DAW でプラグインを再検索してください。
 
 外すときは、コピーしたフォルダーを削除します。
+
+## 操作
+
+つまみ(Time、Fade In、Fade Out、Bend Range)の操作です。
+
+| 操作 | 動き |
+|---|---|
+| ドラッグ、ホイール | 値を変える。Shift を押しながらだと細かく動く |
+| ダブルクリック | 初期値に戻す |
+| 右クリック | 数値を入力する。Enter で確定、Esc で取り消し。欄の外を押しても確定 |
+
+入力する数値の単位(`ms`、`st`)は省略できます。全角のままでも入ります。
 
 ## ビルド
 

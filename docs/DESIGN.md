@@ -575,7 +575,7 @@ f' = kTimerClockHz / N
 ```
 Retro-PC-Beeper-<版>-win64.zip
   Retro-PC-Beeper.vst3/        フォルダーごと C:\Program Files\Common Files\VST3\ へ置く
-  README.txt                   入れ方、外し方、動作環境、操作(0.2.0 から。右クリックの数値入力を含む)
+  README.txt                   入れ方、外し方、動作環境、操作(0.2.0 から。つまみの操作と、右クリックの数値入力。日本語と英語)
   LICENSE.txt                  本体(MIT)
   THIRD-PARTY-NOTICES.txt
 ```

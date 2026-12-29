@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(retro_pc_beeper VERSION 0.1.1 LANGUAGES CXX)
+project(retro_pc_beeper VERSION 0.2.0 LANGUAGES CXX)
 
 option(RPB_BUILD_PLUGIN "VST3 の接続部と画面をビルドする" ${WIN32})
 option(RPB_SANITIZE "中核のテストにサニタイザーを付ける(g++ / clang)" OFF)
