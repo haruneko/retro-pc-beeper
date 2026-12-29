@@ -7,6 +7,8 @@ Beep 音なので常に 1 音しか鳴らず、音程を細かく切り替えて
 
 ![Retro-PC-Beeper の画面](docs/images/screen.png)
 
+**説明書: https://shurabap.channel/w/retro-pc-beeper/**
+
 このソフトウェアは As-Is で提供されるものです。不具合などがあったら言ってくれたら直すかもしれませんが、
 Claude などの AI を買ってソースコードからお直しいただいた方が確実かと思われます。
 
@@ -16,12 +18,12 @@ AI に直してもらうときは、先に [docs/CONCEPT.md](docs/CONCEPT.md) �
 
 Retro-PC-Beeper is a free, open source (MIT) VST3 instrument for 64-bit Windows. It recreates the sound of music made with the internal beeper of old PCs, from before sound chips were common.
 
-A beeper can only play one note at a time, so programs switched its pitch rapidly between notes to suggest a chord. This plug-in does the same: however many keys you hold, only one note is ever sounding.
+A beeper can only play one note at a time, so programs switched its pitch rapidly between notes to suggest a chord. This plug-in does the same: however many keys you hold, only one note sounds at a time.
 
-- **Install:** download the zip from [Releases](https://github.com/haruneko/retro-pc-beeper/releases), close your DAW, and copy the whole `Retro-PC-Beeper.vst3` folder to `C:\Program Files\Common Files\VST3\`.
-- **Settings:** switching interval (1 to 200 ms, or synced to tempo), note order, fade in/out, bend range, and optional emulation of the timer's pitch rounding and a small PC speaker.
-- **Knobs:** drag or use the wheel to change a value (hold Shift for fine steps), double-click to reset, right-click to type a value. Enter or a click outside the box applies it, Esc cancels. The unit is optional, and full-width characters work too.
-- **Tested in** ABILITY 6 only (up to 0.1.1; the changes in 0.2.0 have not been tried in a DAW yet).
+- **Install:** download the zip from [Releases](https://github.com/haruneko/retro-pc-beeper/releases) and extract it, close your DAW, delete any older `Retro-PC-Beeper.vst3`, and copy the whole `Retro-PC-Beeper.vst3` folder to `C:\Program Files\Common Files\VST3\`.
+- **Settings:** switching interval (1 to 200 ms, or synced to tempo), note order, fade in/out, pitch bend range, and optional emulation of the slight pitch errors of old PC timer chips and of the sound of a small PC speaker.
+- **Knobs:** drag or use the mouse wheel to change a value (hold Shift for fine adjustment), double-click to reset, right-click to type a value. Press Enter or click outside the box to apply it, or press Esc to cancel. The unit is optional, and full-width characters work too.
+- **Tested in:** ABILITY 6 only, with plug-in versions up to 0.1.1. The changes in 0.2.0 have not been tried in a DAW yet.
 
 The software is provided as-is. If you find a bug, tell me and I might fix it, but getting an AI such as Claude and having it fix the source code is probably the surer way.
 
